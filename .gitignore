@@ -1,0 +1,31 @@
+/GenAI-Intern-Take-Home-Assignment/**/Take-Home Assignment - AI Travel Booking Assistant.pdf
+/GenAI-Intern-Take-Home-Assignment/**/Take-Home Assignment - AI Travel Booking Assistant.docx
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+.next/
+
+# Tooling output
+graphify-out/cache/
+
+# Generated code map (rebuild with `graphify update .`)
+graphify-out/
+
+# Playwright output
+web/test-results/
+web/playwright-report/

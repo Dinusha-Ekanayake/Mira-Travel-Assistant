@@ -1,0 +1,6 @@
+# The supplied dataset must stay byte-for-byte identical on every platform.
+GenAI-Intern-Take-Home-Assignment/** -text
+*.py text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.md text eol=lf

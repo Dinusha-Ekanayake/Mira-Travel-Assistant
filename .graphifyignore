@@ -1,0 +1,11 @@
+GenAI-Intern-Take-Home-Assignment/
+*.xlsx
+*.pdf
+*.docx
+.venv/
+backend/.venv/
+node_modules/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+reports/
