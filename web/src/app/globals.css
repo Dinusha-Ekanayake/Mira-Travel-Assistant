@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* Brand tokens come from src/styles/brand.generated.css (built from brand_pack.json). */
+:root {
+  --cc-font: var(--font-inter), Inter, Helvetica, Arial, sans-serif;
+}
+
+@theme inline {
+  --color-brand: var(--cc-orange);
+  --color-ink: var(--cc-text);
+  --color-muted: var(--cc-muted);
+  --color-line: var(--cc-border);
+  --font-sans: var(--cc-font);
+}
+
+html,
+body {
+  background: var(--cc-white);
+  color: var(--cc-text);
+  font-family: var(--cc-font);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}

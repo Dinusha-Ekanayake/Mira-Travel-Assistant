@@ -1,0 +1,191 @@
+/* Brand rules: small colourful cards, white background, one accent colour per card,
+   max 320 px wide, transitions under 200 ms, no scroll or parallax animation. */
+
+.mira-card {
+  position: relative;
+  display: flex;
+  max-width: var(--cc-card-max);
+  width: 100%;
+  overflow: hidden;
+  background: var(--cc-surface);
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius-card);
+  color: var(--cc-text);
+  font-family: var(--cc-font);
+}
+
+.mira-card[data-accent="teal"] { --accent: var(--cc-teal); }
+.mira-card[data-accent="leaf"] { --accent: var(--cc-leaf); }
+.mira-card[data-accent="sun"] { --accent: var(--cc-sun); }
+.mira-card[data-accent="sky"] { --accent: var(--cc-sky); }
+.mira-card[data-accent="coral"] { --accent: var(--cc-coral); }
+
+.mira-accent-bar {
+  flex: 0 0 6px;
+  background: var(--accent);
+}
+
+.mira-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cc-space-2);
+  padding: var(--cc-space-4);
+}
+
+.mira-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cc-space-2);
+  margin: 0;
+  color: var(--cc-muted);
+  font-size: var(--cc-text-xs);
+  font-weight: var(--cc-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.mira-title {
+  margin: 0;
+  font-size: var(--cc-text-lg);
+  font-weight: var(--cc-weight-bold);
+  line-height: 1.25;
+}
+
+.mira-summary {
+  margin: 0;
+  font-size: var(--cc-text-sm);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mira-source {
+  display: flex;
+  align-items: center;
+  gap: var(--cc-space-1);
+  margin: 0;
+  color: var(--cc-muted);
+  font-size: var(--cc-text-xs);
+}
+
+.mira-primary,
+.mira-secondary {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 var(--cc-space-5);
+  border-radius: var(--cc-radius-button);
+  font: inherit;
+  font-size: var(--cc-text-sm);
+  font-weight: var(--cc-weight-semibold);
+  cursor: pointer;
+  transition: background-color var(--cc-motion) ease, transform var(--cc-motion) ease;
+}
+
+.mira-primary {
+  border: 0;
+  background: var(--cc-orange);
+  color: var(--cc-white);
+}
+
+.mira-primary:hover { background: color-mix(in srgb, var(--cc-orange) 88%, var(--cc-black)); }
+
+.mira-secondary {
+  border: 1px solid var(--cc-border);
+  background: var(--cc-white);
+  color: var(--cc-text);
+}
+
+.mira-primary:focus-visible,
+.mira-secondary:focus-visible {
+  outline: 3px solid var(--cc-sky);
+  outline-offset: 2px;
+}
+
+.mira-primary:active,
+.mira-secondary:active { transform: scale(0.98); }
+
+.mira-status {
+  display: flex;
+  gap: var(--cc-space-3);
+  max-width: var(--cc-card-max);
+  padding: var(--cc-space-3) var(--cc-space-4);
+  border: 1px solid var(--cc-border);
+  border-left: 4px solid var(--tone);
+  border-radius: var(--cc-radius-card);
+  background: var(--cc-surface);
+  font-family: var(--cc-font);
+}
+
+.mira-status[data-tone="info"] { --tone: var(--cc-sky); }
+.mira-status[data-tone="success"] { --tone: var(--cc-leaf); }
+.mira-status[data-tone="warning"] { --tone: var(--cc-sun); }
+.mira-status[data-tone="error"] { --tone: var(--cc-coral); }
+
+.mira-status > svg { flex: 0 0 auto; margin-top: 2px; color: var(--tone); }
+.mira-status-title { margin: 0; font-weight: var(--cc-weight-semibold); font-size: var(--cc-text-sm); }
+.mira-status-body { margin: var(--cc-space-1) 0 0; font-size: var(--cc-text-sm); line-height: 1.5; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mira-primary,
+  .mira-secondary { transition: none; }
+}
+
+/* --- Forms, quotes and sources ------------------------------------------------ */
+.mira-title-row { display: flex; align-items: center; gap: var(--cc-space-2); }
+.mira-field-row { display: flex; align-items: center; justify-content: space-between; gap: var(--cc-space-3); }
+.mira-field { display: flex; flex-direction: column; gap: var(--cc-space-1); }
+.mira-label { font-size: var(--cc-text-sm); font-weight: var(--cc-weight-semibold); }
+.mira-fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--cc-space-2); }
+.mira-inline { display: flex; align-items: center; gap: var(--cc-space-3); }
+.mira-input {
+  min-height: 44px;
+  padding: 0 var(--cc-space-3);
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius-input);
+  font: inherit;
+  font-size: var(--cc-text-md);
+  background: var(--cc-white);
+  color: var(--cc-text);
+}
+.mira-input:focus-visible { outline: 3px solid var(--cc-sky); outline-offset: 1px; }
+.mira-input-age { width: 5.5rem; }
+.mira-stepper { display: inline-flex; align-items: center; gap: var(--cc-space-2); }
+.mira-stepper button {
+  width: 44px; height: 44px; display: grid; place-items: center;
+  border: 1px solid var(--cc-border); border-radius: var(--cc-radius-button);
+  background: var(--cc-white); color: var(--cc-text); cursor: pointer;
+  transition: background-color var(--cc-motion) ease;
+}
+.mira-stepper button:disabled { opacity: 0.4; cursor: not-allowed; }
+.mira-stepper button:focus-visible { outline: 3px solid var(--cc-sky); outline-offset: 2px; }
+.mira-stepper output { min-width: 2ch; text-align: center; font-weight: var(--cc-weight-bold); font-size: var(--cc-text-lg); }
+.mira-link {
+  align-self: flex-start; min-height: 44px; padding: 0; border: 0; background: none;
+  color: var(--cc-teal); font: inherit; font-size: var(--cc-text-sm); font-weight: var(--cc-weight-semibold);
+  cursor: pointer; text-decoration: underline; text-underline-offset: 3px;
+}
+.mira-link:disabled { opacity: 0.5; cursor: not-allowed; }
+.mira-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+.mira-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.mira-detail { display: flex; align-items: center; gap: var(--cc-space-1); margin: 0; font-size: var(--cc-text-sm); color: var(--cc-muted); }
+.mira-note { margin: 0; padding: var(--cc-space-2) var(--cc-space-3); border-radius: var(--cc-radius-input); background: color-mix(in srgb, var(--cc-sun) 18%, var(--cc-white)); font-size: var(--cc-text-sm); }
+.mira-amounts { margin: var(--cc-space-2) 0 0; display: flex; flex-direction: column; gap: var(--cc-space-2); }
+.mira-amounts > div { display: flex; justify-content: space-between; gap: var(--cc-space-3); font-size: var(--cc-text-sm); }
+.mira-amounts dt { color: var(--cc-muted); }
+.mira-amounts dd { margin: 0; font-weight: var(--cc-weight-semibold); text-align: right; }
+.mira-amount-total { padding-bottom: var(--cc-space-2); border-bottom: 1px solid var(--cc-border); }
+.mira-amount-total dt { color: var(--cc-text); font-weight: var(--cc-weight-semibold); }
+.mira-amount-total dd { font-size: var(--cc-text-xl); font-weight: var(--cc-weight-bold); }
+.mira-fine { margin: 0; font-size: var(--cc-text-xs); color: var(--cc-muted); }
+
+.mira-sources {
+  display: flex; gap: var(--cc-space-2); align-items: flex-start; max-width: var(--cc-card-max);
+  padding: var(--cc-space-2) var(--cc-space-3); border: 1px dashed var(--cc-border);
+  border-radius: var(--cc-radius-input); font-family: var(--cc-font); font-size: var(--cc-text-xs); color: var(--cc-muted);
+}
+.mira-sources > svg { flex: 0 0 auto; margin-top: 2px; }
+.mira-sources ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.mira-source-title { color: var(--cc-text); font-weight: var(--cc-weight-semibold); }
