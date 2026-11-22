@@ -1,0 +1,134 @@
+"""The model client never raises into the graph and never sends banned parameters."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+import anthropic
+import httpx
+import pytest
+from pydantic import BaseModel
+
+from app.config import Settings
+from app.llm.client import LLMClient, LLMFailure, _strict_schema
+
+
+class Intent(BaseModel):
+    intent: Literal["quote", "info"]
+    adults: int | None
+
+
+@dataclass
+class _Block:
+    text: str
+    type: str = "text"
+
+
+@dataclass
+class _Usage:
+    input_tokens: int = 10
+    output_tokens: int = 5
+
+
+@dataclass
+class _Response:
+    content: list[_Block]
+    stop_reason: str = "end_turn"
+    usage: _Usage = field(default_factory=_Usage)
+
+
+class _FakeMessages:
+    def __init__(self, outcome: Any) -> None:
+        self.outcome = outcome
+        self.calls: list[dict[str, Any]] = []
+
+    async def create(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+class _FakeClient:
+    def __init__(self, outcome: Any) -> None:
+        self.messages = _FakeMessages(outcome)
+
+
+def _settings() -> Settings:
+    return Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def _call(outcome: Any) -> tuple[Any, _FakeClient]:
+    fake = _FakeClient(outcome)
+    client = LLMClient(_settings(), client=fake)
+    result = asyncio.run(
+        client.structured(
+            name="router",
+            route="fast",
+            system="sys",
+            messages=[{"role": "user", "content": "hi"}],
+            output_model=Intent,
+        )
+    )
+    return result, fake
+
+
+def test_valid_structured_output() -> None:
+    result, fake = _call(_Response([_Block('{"intent": "quote", "adults": 2}')]))
+    assert result == Intent(intent="quote", adults=2)
+    sent = fake.messages.calls[0]
+    assert sent["model"] == _settings().model_fast
+    assert sent["output_config"]["format"]["type"] == "json_schema"
+    for banned in ("temperature", "top_p", "top_k", "tool_choice"):
+        assert banned not in sent
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [
+        (_Response([_Block("")], stop_reason="refusal"), "refusal"),
+        (_Response([_Block("not json")]), "invalid_output"),
+        (_Response([_Block('{"intent": "book", "adults": 2}')]), "invalid_output"),
+    ],
+)
+def test_bad_outputs_become_failures(outcome: Any, reason: str) -> None:
+    result, _ = _call(outcome)
+    assert isinstance(result, LLMFailure)
+    assert result.reason == reason
+
+
+def test_timeout_and_api_errors_become_failures() -> None:
+    request = httpx.Request("POST", "https://example.invalid")
+    result, _ = _call(anthropic.APITimeoutError(request=request))
+    assert isinstance(result, LLMFailure)
+    assert result.reason == "timeout"
+    result, _ = _call(anthropic.APIConnectionError(request=request))
+    assert isinstance(result, LLMFailure)
+    assert result.reason == "api_error"
+
+
+def test_missing_credentials_is_a_failure_not_an_error() -> None:
+    settings = _settings().model_copy(
+        update={"openrouter_api_key": None, "anthropic_api_key": None}
+    )
+    client = LLMClient(settings)
+    assert client.configured is False
+    result = asyncio.run(
+        client.structured(
+            name="router",
+            route="fast",
+            system="s",
+            messages=[{"role": "user", "content": "x"}],
+            output_model=Intent,
+        )
+    )
+    assert isinstance(result, LLMFailure)
+    assert result.reason == "not_configured"
+
+
+def test_schema_is_closed_and_fully_required() -> None:
+    schema = _strict_schema(Intent)
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == {"intent", "adults"}
