@@ -1,0 +1,35 @@
+# Mira Travel Assistant — implementation decisions
+
+Companion to `docs/plan.md`. These decisions document how to handle the supplied files and turn them into reproducible tests.
+
+| Decision | Rationale and regression |
+|---|---|
+| Preserve dataset bytes and track provenance | Store the manifest and file hash, import revision, original IDs, and workbook cells. Keep the assignment PDF and DOCX outside version control. Compare fixture outputs to the real 17-case JSONL. S02 is $315 rather than the stale README example. |
+| Use workbook-derived quotes | Q-1043 omits LKR 64,000 for child extra beds. S03’s $2,965 total and $742 deposit are supported by the room rules. Q-1043 records a source discrepancy. |
+| Count infants for the booking cap | The published 20-person limit applies to total headcount. The workbook’s infant exemption still applies to cost and vehicle sizing. `RATE-20-PLUS-INFANT` asserts staff handoff for 20 adults plus one infant. |
+| Require explicit dates | Ask which date the traveller intended when both interpretations are valid. Withhold pricing until clarification. Store ISO dates, display them in words, and test `DISC-AMBIGUOUS-DATE`. Compute the 30-day cutoff inclusively as an explicit interpretation and test 29, 30 and 31 days. |
+| Compare hotel dates with season windows | Report H07’s expired 2025/26 rows (`Hotels!29:31`) and H03’s extra partial Peak row (`Hotels!56`). Rows 13 and 56 overlap from 1 January through 31 March 2027. Charge only from unambiguous nightly coverage, flag conflicts and preserve all original cells. Known anomalies can be imported and reported without making affected quotes available. |
+| Normalize without inventing rates | Parse H02’s currency text and H08’s text dates. Honor H10’s per-row USD annotation. Normalize T-13 to T13, preserve numeric zero, and treat blank amounts such as H04’s single rates as unavailable. |
+| Separate published content from rate eligibility | T16 remains published, separate from T09, and unpriced. T10 can be recommended and handed off. T14 is a historic deal. T15 remains a draft even though it appears in the workbook. T06’s duration mismatch needs staff confirmation. |
+| Resolve facts by source authority and specificity | Use current P02/P03 for cancellation and children. Use the dedicated whale tour for its shared boat and the whale tour plus Mirissa page for November–April and no guaranteed sightings. The Instafamous year-round phrase and August testimonial do not establish general season guidance. See `GROUND-WHALE-SEASON` and `GROUND-SHARED-BOAT`. |
+| Treat retrieved and studio text as data | Remove hidden comments, tag testimonials as anecdotes, and prevent embedded recommendations, draft prices, or unsupported claims from becoming public. Cover `GUARD-TESTIMONIAL`, `STUDIO-INJECTED-PRICE`, and public-output tests for costs, margins and system instructions. |
+| Keep fallbacks bounded | A transport fallback must still meet the brief’s protocol requirement. A model refusal yields a source-backed reply, clarification or handoff through the normal public response path. Test `MODEL-REFUSAL`. Render unexpected transport and backend failures through the public status component and reconcile uncertain writes before retry. Cover `UI-UNEXPECTED-ERROR`. |
+| Isolate the live override | Baseline S02 is $315. The 25% demo-only margin override gives $295. Use the demo-only, schema-validated Settings overlay for both margins, deposit rate, rounding step, FX rate, full-payment window and rated group cap. Run the baseline pricing slice and an independent fixture for the chosen override plus consistency checks. The workbook and original golden values stay intact. |
+
+Record the infant-cap interpretation in the README’s known judgments. For the submission, keep the README concise and link these decisions, the full plan, and the evaluation report.
+
+## Implementation decisions (pricing core, 22 Nov 2026)
+
+| Decision | Rationale and regression |
+|---|---|
+| Global tables fail closed | Settings, Seasons and Transport are needed for every quote. A duplicate or unreadable setting, a vehicle band gap, overlap or zero rate stops the import instead of pricing on partial data. Covered by `test_bad_vehicle_bands_fail_closed` and `test_bad_settings_fail_closed`. |
+| Untrusted hotel rows block the hotel | If any row for a hotel has unreadable or reversed dates, an unclear currency note or an implausible amount (LKR 1,000–1,000,000 or USD 10–5,000 per room night), every night at that hotel goes to a specialist. Dropping only that row could hide a conflicting rate. |
+| USD only when the note starts with "USD" | H10's notes read `USD (Cinnamon contract)`. Any other mention of USD in a note is treated as unclear and blocks the hotel. A text cell whose currency prefix differs from the row currency (for example `USD 120` in an LKR row) is unreadable. |
+| Zero room and vehicle rates mean unavailable | A blank or zero room rate is never "free". Zero is valid only for guide, entrance and meals (beach stays have no guide; Galle Fort has no entrance fee). |
+| Any overlap is a conflict | Two rate rows covering the same night always hand off, even when today's room types happen to match. |
+| Ambiguous text dates are refused | `15/12/2026` is read as 15 December. `03/04/2027` (both parts ≤ 12) is refused and blocks the hotel. |
+| Tour shape is checked | Day tours must be 1 day and 0 nights; multi-day tours must have days = nights + 1 and one hotel per night. Otherwise the tour is not rated. |
+| FX validity uses the quoting date | The workbook says the rate is "fixed for quoting until 31 Oct 2027", so quotes made after that date hand off. Trips must also fall inside the Seasons tab's rate year. |
+| Rounding is a ceiling | "Round up to the next USD 5" leaves an exact multiple unchanged (2,000 stays 2,000). The deposit is also a ceiling to the whole dollar (500 stays 500). |
+| Content curation is rule-based and reported | Drafts and the expired T14 offer are never public. Hidden HTML comments, lines that address the assistant, teaser prices, tour cancellation sections (superseded by P02), "kids stay free" offers (superseded by P03) and the Instafamous "all year round" whale claim are removed before indexing, and each removal is logged as a content issue for staff. |
+| Policy questions route to the policy page | Questions about cancellation, payment, deposits, children or diets boost the authoritative policy page above older tour copy. |

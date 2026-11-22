@@ -1,0 +1,148 @@
+# Development log
+
+A dated record of what was done, why, and how it was verified. Newest entries are at the
+bottom. Work is done with Claude Code (Anthropic) as an AI coding assistant; see the README's
+AI-tools section.
+
+## 2026-11-21 — Analysis and planning
+
+- Read the brief (PDF and DOCX, identical content) and every dataset file: 16 tours,
+  10 destinations, 6 policy pages, the six-sheet rate workbook, 4 sample quotes, the brand
+  pack and the 17 starter test cases.
+- Reproduced the pricing rules by hand. All four priced starter cases (five quote outcomes)
+  and three of the four sample quotes reconcile. Q-1043 (USD 2,680) omits LKR 64,000 of
+  child extra beds; S03's USD 2,965 / 742 is correct.
+- Catalogued data problems: text-typed rates and dates, a USD hotel contract, `T-13`,
+  overlapping Hotel Suisse rows, expired and missing rates, teaser prices, superseded tour
+  terms, a draft tour, an expired 2023 offer, the README's stale S02 example (USD 260) and two
+  planted prompt injections (a hidden comment on the Mirissa page and a testimonial).
+- Compared three candidate plans and merged them into `docs/plan.md` and `docs/decisions.md`
+  (full scope: core, extended features and all bonuses).
+
+## 2026-11-22 — Tooling setup
+
+- Added MCP servers to the local Claude Code config (not the repo): `21st` and `shadcn`
+  (connected), `scrolltide` (needs a sign-in through `/mcp`).
+- Installed skills after reviewing their contents: `ui-ux-pro-max`, `ui-styling`,
+  `design-system` (from nextlevelbuilder/ui-ux-pro-max-skill) and `impeccable`
+  (pbakaus/impeccable).
+- Deferred: the Motion AI kit (`npx motion-ai` is an interactive installer), Remotion and
+  agent-browser (added when the video and end-to-end tests need them). Not installed: Canva
+  (a claude.ai connector), Stitch skills (need a Google key), Penpot (needs an account).
+
+## 2026-11-22 — Repository foundation
+
+- Copied the agreed plan and decisions into `docs/`, with three fixes: the dataset stays at
+  its delivered path (`MIRA_DATASET_ROOT` points to it), the override loader rejects duplicate
+  YAML keys, and hand calculations for live demo changes are in `docs/worked-quotes.md`.
+- `.gitignore` excludes the brief's PDF and DOCX (verified with `git check-ignore`), `.env`,
+  caches and build output. `.gitattributes` marks the dataset as binary so Git never rewrites
+  its line endings.
+- Backend scaffold: Python 3.12, uv, pydantic, openpyxl, pytest, hypothesis, ruff, strict mypy.
+
+## 2026-11-22 — Pricing core (tests written first)
+
+- Wrote the tests before the code: cell parsing, workbook import, golden prices (expected
+  values from hand calculations, not from the code), no-price cases, rule edge cases,
+  property-based invariants and demo overrides.
+- Built the rate importer (`app/rates/`). It records the workbook cell for every value and
+  logs every normalisation as an import issue.
+- Built the pricing engine (`app/pricing/engine.py`). It uses exact `Fraction` arithmetic,
+  rounds only where the rules say so, and returns either a private `StaffQuote` or a `NoPrice`
+  with a reason and a staff flag. Travellers only ever get `traveller_view()`.
+- Built demo-only pricing overrides (`app/pricing/overrides.py`).
+- Recorded a SHA-256 manifest of the supplied dataset; a test fails if any byte changes.
+- Verified: the S03 line items match `docs/worked-quotes.md` cell for cell.
+
+## 2026-11-22 — Content catalogue
+
+- Built `app/content/`: front-matter parsing, section splitting with stable citation ids
+  (for example `P02#day-and-city-tours`), structured itinerary days, and BM25 search with
+  policy-topic routing.
+- Curation rules remove the draft (T15), the expired offer (T14), hidden HTML comments,
+  lines addressed to the assistant, teaser prices, superseded cancellation and child terms,
+  and the "whales all year round" claim. Each removal is logged as a content issue.
+- 12 integration tests against the real content; all passed on first run.
+
+## 2026-11-22 — Independent review and hardening
+
+- A Python reviewer agent audited the pricing core. Result: no critical issues, 5 high and
+  several medium findings, all of them malformed-cell paths that could have produced a wrong
+  price instead of a handoff. None are triggered by today's workbook.
+- Fixed all of them:
+  - currency-prefix mismatch is refused;
+  - USD only when a note starts with "USD"; an unclear note blocks the hotel;
+  - plausibility ranges for room rates;
+  - zero room and vehicle rates count as unavailable;
+  - a hotel with an untrusted row is blocked from pricing;
+  - any rate overlap hands off;
+  - ambiguous text dates are refused;
+  - tour shape is checked;
+  - Settings, Seasons and Transport fail closed;
+  - `NoPrice.traveller_view()` added;
+  - the override YAML loader uses strict numbers, rejects booleans and non-text keys, and
+    has bounded ranges.
+- Added a synthetic-workbook builder (`tests/support/workbook.py`) and 30 guard-rail tests.
+- Result: 144 tests passing, 95% coverage, strict mypy and ruff clean.
+- Built the Graphify code map (`graphify-out/`); `.graphifyignore` excludes the dataset.
+
+## 2026-11-22 — Model access
+
+- An OpenRouter API key was provided. It is stored only in the gitignored root `.env`.
+- Confirmed OpenRouter lists `anthropic/claude-sonnet-5.5`, `claude-haiku-5.5` and
+  `claude-opus-5.5` at Anthropic's prices, with structured outputs and tools.
+- Decision: call Claude through OpenRouter's Anthropic-compatible endpoint
+  (`https://openrouter.ai/api`) with the official `anthropic` SDK, so the code is the same as
+  direct Anthropic access and only the base URL and credential differ.
+- Verified three calls on Sonnet 5.5: a plain reply (1.9 s), structured output validated
+  against a JSON schema, and a strict tool call with the correct arguments.
+
+## 2026-11-22 — Phase 1: one A2UI card round trip (browser ↔ AG-UI ↔ LangGraph)
+
+- **Config.** Added model settings (`app/config.py`): OpenRouter base URL, key as `SecretStr`
+  (never logged or shown in reprs), model ids for default, fast and strong routes, timeouts and
+  retries. Added `.env.example`.
+- **Investigated the integration before coding.** A docs agent read the CopilotKit and AG-UI
+  docs. They only document flows where the model writes UI operations through an injected
+  `render_ui` tool, which would let the model put prices on screen. Reading the installed
+  sources showed safe deterministic routes:
+  - CopilotKit's A2UI middleware paints any `TOOL_CALL_RESULT` whose content carries
+    `a2ui_operations`.
+  - The runtime option `a2ui: { injectA2UITool: false }` gives the model no render tool.
+  - The LangGraph adapter filters `STATE_SNAPSHOT` to the graph's output schema keys.
+- **Decision.** Surfaces are built and validated by backend code (`app/ui/catalog.py`) and
+  emitted as a `show_ui` tool result. The model never writes component props. A2UI v0.9 is
+  pinned, as in the plan.
+- **Leak found and fixed.** The adapter also emits `RAW` events carrying whole node inputs and
+  outputs (the full internal state) and `CUSTOM` echoes. Added `PublicMiraAgent`
+  (`app/agent/agui.py`), an allowlist of event types that drops `RAW` and `CUSTOM`, strips raw
+  copies and replaces `RUN_ERROR` details with a generic message. A regression test
+  (`tests/integration/test_agui_stream.py`) asserts:
+  - only allowlisted events are emitted;
+  - no internals or error details appear;
+  - state snapshots contain only public keys;
+  - the surface envelope validates;
+  - a click round-trips to the agent.
+- **Frontend.** Next.js 16.4 + CopilotKit v2 + A2UI renderer:
+  - runtime route with the A2UI middleware and no model render tool;
+  - catalogue renderers (`TourCard`, `StatusMessage`) with zod schemas mirroring the backend;
+  - brand tokens generated from `brand_pack.json` by `scripts/brand-tokens.mjs`;
+  - CopilotKit telemetry disabled.
+- **Problems found and fixed on the way:**
+  - Ports 8000 and 3000 belong to another program on this machine, so Mira uses 8123 (API)
+    and 3100 (web).
+  - `@ag-ui/client` 1.0.2 (pinned in the docs) is older than the version the installed
+    runtime needs; pinned 1.0.5.
+  - The A2UI renderer uses zod 3.25; aligned the app on it so there is one zod instance.
+  - Next 16 Cache Components rejected CopilotKit reading `Date.now()` during prerender. The
+    chat now streams inside a `Suspense` boundary and static pages keep caching.
+  - Turbopack's CSS worker crashed (`0xc0000142`) when the dev server was started from a
+    background shell. The dev server now runs as a detached Windows process.
+  - The CSS module class map arrived empty in this setup; catalogue styles moved to a
+    namespaced global stylesheet (`mira-*` classes).
+- **Verified in a real browser** (Playwright, desktop Chrome and Pixel 7): the branded tour
+  card renders from a backend-validated surface, shows its source, and its "Choose this tour"
+  click reaches the agent, which replies. Both projects pass.
+- **Backend quality gate:** 146 tests pass, 94% coverage, strict mypy and ruff clean.
+- Not yet done in phase 1: PostgreSQL checkpointer (MemorySaver for now) and the redacted
+  Langfuse trace. Both need the Compose stack, which is next.
