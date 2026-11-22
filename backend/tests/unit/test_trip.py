@@ -29,6 +29,21 @@ def test_quick_booker_needs_nothing_more() -> None:
     assert trip.traveller_type == "couple"
 
 
+def test_adults_only_means_no_children() -> None:
+    """Regression (live S02): 'for 2 adults' with no children mentioned is a full party."""
+    trip = _merge(TripDetails(), tour_id="T01", adults=2, date_text="10 January 2027")
+    assert trip.child_ages == ()
+    assert trip.traveller_type == "couple"
+    assert next_missing(trip) is None
+
+
+def test_children_mentioned_later_still_count() -> None:
+    trip = _merge(TripDetails(), adults=2)
+    with_kids = _merge(trip, child_ages=(7, 10))
+    assert with_kids.child_ages == (7, 10)
+    assert with_kids.traveller_type == "family"
+
+
 def test_facts_from_earlier_turns_are_kept() -> None:
     first = _merge(TripDetails(), adults=2, child_ages=(7, 10))
     second = _merge(first, tour_id="T09", date_text="12 April 2027")

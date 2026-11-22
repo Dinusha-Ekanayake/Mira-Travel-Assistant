@@ -102,6 +102,10 @@ def merge_trip(
         changes["children_without_ages"] = 0
     elif update.children_without_ages:
         changes["children_without_ages"] = update.children_without_ages
+    elif update.adults is not None and trip.child_ages is None and not trip.children_without_ages:
+        # "for 2 adults" with no children mentioned is a complete party (live S02 finding).
+        # Children mentioned in a later turn still replace this.
+        changes["child_ages"] = ()
 
     if update.tour_id is not None:
         changes["tour_id"] = update.tour_id

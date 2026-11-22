@@ -146,3 +146,52 @@ AI-tools section.
 - **Backend quality gate:** 146 tests pass, 94% coverage, strict mypy and ruff clean.
 - Not yet done in phase 1: PostgreSQL checkpointer (MemorySaver for now) and the redacted
   Langfuse trace. Both need the Compose stack, which is next.
+
+## 2026-11-22 — Compose stack, tracing and the traveller graph (phase 1 finish, phase 3 start)
+
+- **Stack.** `compose.yaml` runs PostgreSQL, the API, the web app and an included,
+  hardened copy of Langfuse's reference stack.
+  - `scripts/bootstrap_env.py` generates every secret into `.env`; Compose refuses to
+    start without them (verified).
+  - Only 3100 (web), 8123 (API), 3200 (traces) and a local DB port are published, all
+    on 127.0.0.1.
+- **Problems found and fixed while bringing it up:**
+  - `AsyncPostgresSaver` needs a running event loop. The pool is now built at startup
+    and the saver is created in the lifespan, then attached before the first request.
+  - Langfuse's healthcheck used 127.0.0.1, but the server listens on the container
+    address; it now uses the service hostname.
+- **Tracing (plan section 5).** One root `traveller-turn` trace per turn, with spans
+  for `input_guard`, `router` (generation), `retrieval`, `pricing`, `save_quote`,
+  `save_enquiry`, `ui_validator` and `output_guard`.
+  - Spans carry only allowlisted fields; traveller text is described (length, contact
+    details present or not), never exported.
+  - Session ids are one-way hashes. Langfuse's `mask` hook is a second redaction pass.
+  - Tests are hermetic (tracing and model access disabled).
+  - A test feeds a synthetic name, email, phone and card through a real Langfuse
+    client with an in-memory exporter and asserts none of it is exported.
+- **Verified in Langfuse (v4, events-only mode; read via `/api/public/v2/observations`):**
+  - Live traces have the expected structure and no raw traveller text.
+  - The Anthropic SDK adds its own `anthropic.messages.create` span with model, token
+    usage and stop reason only (no prompt or completion content).
+- **Traveller graph** (`input_guard -> router -> discovery | pricing | answer |
+  planner | simple`):
+  - Fact-only structured router with a closed list of public tours.
+  - Deterministic date and trip handling, planner ranking and output guard.
+  - Six catalogue components, all built and validated by backend code.
+  - Quotes saved with their trace id; no-price cases saved as flagged enquiries.
+- **Real problem found by live testing (S02).** "Sigiriya day tour for 2 adults on
+  10 January 2027" got the question "Who is travelling?". The router correctly left
+  `child_ages` empty, but discovery treated "children not mentioned" as unknown.
+  - Fix: adults stated with no children mentioned is a complete party; children named
+    later still replace it.
+  - A regression test was written first and seen failing (`test_adults_only_means_no_children`).
+  - After the fix, live results with the real model: S02 $315/$315, S03 $2,965/$742,
+    S15 $275/$275, S13 $2,125/$532 then $3,640/$910 for 4 adults; S04, S05, S06, S11 and
+    S16 hand off with no price; S12 declines the discount; S07 cites P03.
+- **Noted for the evaluation phase:**
+  - S06 should also describe Instafamous from content.
+  - S11's reply should mention that the FAQ offers transfers on request.
+- **Committed** on branch `feat/foundation` in eight logical commits: repo and dataset,
+  docs, pricing core, content catalogue, agent layer, web, build, and line endings.
+  The working tree was clean, the secret scan found nothing, the dataset bytes were
+  verified unchanged, and no attribution lines were added.

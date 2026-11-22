@@ -33,3 +33,14 @@ Record the infant-cap interpretation in the README’s known judgments. For the 
 | Rounding is a ceiling | "Round up to the next USD 5" leaves an exact multiple unchanged (2,000 stays 2,000). The deposit is also a ceiling to the whole dollar (500 stays 500). |
 | Content curation is rule-based and reported | Drafts and the expired T14 offer are never public. Hidden HTML comments, lines that address the assistant, teaser prices, tour cancellation sections (superseded by P02), "kids stay free" offers (superseded by P03) and the Instafamous "all year round" whale claim are removed before indexing, and each removal is logged as a content issue for staff. |
 | Policy questions route to the policy page | Questions about cancellation, payment, deposits, children or diets boost the authoritative policy page above older tour copy. |
+
+## Implementation decisions (agent and tracing, 22 Nov 2026)
+
+| Decision | Rationale and regression |
+|---|---|
+| Backend-built A2UI surfaces | CopilotKit's documented flow lets the model write UI operations, which could put prices on screen. Surfaces are built and validated by backend code and sent as `show_ui` tool results; the runtime's A2UI middleware paints them, and the model gets no render tool (`injectA2UITool: false`). `test_agui_stream.py` validates every payload on the wire. |
+| Event allowlist | The LangGraph adapter emits RAW events carrying whole node state. `PublicMiraAgent` passes only allowlisted AG-UI event types, strips raw copies and masks errors. |
+| Raw traveller text is never traced | Regexes catch emails, phones and cards but not names, so spans record a description of the message plus structured router fields. `test_tracing_privacy.py`. |
+| Anthropic SDK spans are kept | They add model, token usage and stop reason with no content. Re-check this on SDK upgrades: the eval suite will assert no traveller text in exported spans. |
+| Adults-only means no children | "For 2 adults" with no children mentioned is a complete party; children named later replace it (live S02 finding, `test_adults_only_means_no_children`). |
+| Tests never call the model | `create_app` accepts an injected model client; graph tests use a scripted fake so they are deterministic and free. Real-model behaviour is measured by the eval suite. |
