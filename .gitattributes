@@ -1,6 +1,11 @@
+# Normalise text to LF in the repository (containers and scripts need LF).
+* text=auto eol=lf
+
+# Binary assets.
+*.ico binary
+*.png binary
+*.xlsx binary
+
 # The supplied dataset must stay byte-for-byte identical on every platform.
+# This rule comes last so it overrides the normalisation above.
 GenAI-Intern-Take-Home-Assignment/** -text
-*.py text eol=lf
-*.ts text eol=lf
-*.tsx text eol=lf
-*.md text eol=lf
