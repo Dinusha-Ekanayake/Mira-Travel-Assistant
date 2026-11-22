@@ -1,0 +1,78 @@
+[project]
+name = "mira-backend"
+version = "0.1.0"
+description = "Mira travel assistant backend: rates import, pricing engine, agent graph and APIs."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "ag-ui-langgraph>=0.0.48",
+    "anthropic>=2.12.0",
+    "copilotkit>=0.1.97",
+    "fastapi>=0.165.0",
+    "httpx>=0.28.1",
+    "langfuse>=5.2.0",
+    "langgraph>=1.2.24",
+    "langgraph-checkpoint-postgres>=3.2.1",
+    "openpyxl>=3.1.5",
+    "psycopg[binary,pool]>=3.3.9",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "pyyaml>=6.0.4",
+    "tzdata>=2026.6",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "dataset: tests that read the supplied dataset files",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF", "C4", "PT", "DTZ"]
+ignore = ["S101"]
+# The workbook and content use en dashes; matching them exactly is intentional.
+allowed-confusables = ["–"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "PT011"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# Third-party AG-UI / CopilotKit packages ship without type information.
+module = ["ag_ui_langgraph", "ag_ui_langgraph.*", "copilotkit", "copilotkit.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["app.agent.agui"]
+disallow_untyped_calls = false
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.17",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "types-openpyxl>=3.1.5.20261017",
+    "types-pyyaml>=6.0.12.20261113",
+]

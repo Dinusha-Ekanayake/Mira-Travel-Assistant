@@ -1,0 +1,80 @@
+"""Runtime configuration from environment variables (and the repo-root ``.env``)."""
+
+from __future__ import annotations
+
+from datetime import date
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import AliasChoices, Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DATASET_ROOT = REPO_ROOT / "GenAI-Intern-Take-Home-Assignment" / "ceylon-compass-dataset"
+
+Environment = Literal["dev", "test", "demo", "prod"]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="MIRA_", env_file=REPO_ROOT / ".env", extra="ignore"
+    )
+
+    env: Environment = "dev"
+    dataset_root: Path = DEFAULT_DATASET_ROOT
+    # Fixed booking date for reproducible quotes. Unset means "today in Sri Lanka".
+    today: date | None = None
+    # Demo-only pricing overrides; refused unless env == "demo".
+    pricing_overrides: Path | None = None
+
+    # Model access. Claude is reached through an Anthropic-compatible endpoint:
+    # OpenRouter by default, or Anthropic directly if ANTHROPIC_API_KEY is set instead.
+    llm_base_url: str = "https://openrouter.ai/api"
+    openrouter_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("OPENROUTER_API_KEY", "MIRA_OPENROUTER_API_KEY")
+    )
+    anthropic_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("ANTHROPIC_API_KEY", "MIRA_ANTHROPIC_API_KEY")
+    )
+    model_default: str = "anthropic/claude-sonnet-5.5"
+    model_fast: str = "anthropic/claude-haiku-5.5"
+    model_strong: str = "anthropic/claude-opus-5.5"
+    llm_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    llm_max_retries: int = Field(default=2, ge=0, le=5)
+
+    # Durable conversation state. Unset: in-process MemorySaver (tests, local dev).
+    database_url: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("MIRA_DATABASE_URL")
+    )
+
+    # Tracing (self-hosted Langfuse). Without keys, tracing is a no-op.
+    tracing_enabled: bool = Field(default=True, validation_alias=AliasChoices("MIRA_TRACING"))
+    langfuse_base_url: str = Field(
+        default="http://localhost:3200",
+        validation_alias=AliasChoices("LANGFUSE_BASE_URL", "LANGFUSE_HOST"),
+    )
+    # Browsable address of the Langfuse UI, used to build trace links in reports.
+    langfuse_ui_url: str = Field(
+        default="http://localhost:3200", validation_alias=AliasChoices("LANGFUSE_UI_URL")
+    )
+    langfuse_project_id: str = "mira"
+    langfuse_public_key: str | None = Field(
+        default=None, validation_alias=AliasChoices("LANGFUSE_PUBLIC_KEY")
+    )
+    langfuse_secret_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("LANGFUSE_SECRET_KEY")
+    )
+
+    @property
+    def workbook_path(self) -> Path:
+        return self.dataset_root / "rates" / "rate_sheet_2026-27.xlsx"
+
+    @property
+    def content_root(self) -> Path:
+        return self.dataset_root / "content"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
