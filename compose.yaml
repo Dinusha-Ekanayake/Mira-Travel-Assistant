@@ -1,0 +1,70 @@
+# Mira: one command starts the whole system.
+#   python scripts/bootstrap_env.py   # once: generates local secrets into .env
+#   docker compose up --build
+# Web: http://localhost:3100   API: http://localhost:8123   Traces: http://localhost:3200
+name: mira
+
+include:
+  - infra/langfuse/compose.yaml
+
+services:
+  app-db:
+    image: docker.io/postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mira
+      POSTGRES_PASSWORD: ${MIRA_DB_PASSWORD:?run scripts/bootstrap_env.py}
+      POSTGRES_DB: mira
+      TZ: UTC
+    volumes:
+      - mira_db_data:/var/lib/postgresql/data
+    ports:
+      - 127.0.0.1:5433:5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mira -d mira"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      MIRA_ENV: ${MIRA_ENV:-dev}
+      MIRA_TODAY: ${MIRA_TODAY:-}
+      MIRA_DATASET_ROOT: /data/dataset
+      MIRA_DATABASE_URL: postgresql://mira:${MIRA_DB_PASSWORD}@app-db:5432/mira
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      MIRA_TRACING: ${MIRA_TRACING:-true}
+      LANGFUSE_BASE_URL: http://langfuse-web:3000
+      LANGFUSE_UI_URL: http://localhost:3200
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+    volumes:
+      # The supplied dataset, mounted read-only: the app can never modify it.
+      - ./GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset:/data/dataset:ro
+    ports:
+      - 127.0.0.1:8123:8123
+    depends_on:
+      app-db:
+        condition: service_healthy
+      langfuse-web:
+        condition: service_started
+        required: false
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    environment:
+      MIRA_AGENT_URL: http://api:8123/agent
+    ports:
+      - 127.0.0.1:3100:3100
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  mira_db_data:
