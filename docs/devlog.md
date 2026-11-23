@@ -344,3 +344,31 @@ AI-tools section.
   - Eval R8: 7/7 cases pass (they were "planned" before).
   - Backend: 293 passed, 1 skipped. Playwright studio: 3/3 passed.
   - Lint and types are clean on both sides.
+
+## 2026-11-23: Mira MCP server (bonus)
+
+- **What:** `app/mira_mcp/`, built on the MCP Python SDK 2.3. The SDK's v2 API differs
+  from v1 (`MCPServer`, not `FastMCP`), so I read the installed source instead of
+  relying on memory.
+  - **Tools:** `search_tours`, `get_quote` and `create_enquiry`, each with tool
+    annotations (read-only, idempotent) that describe its real behaviour.
+  - **Logic:** `MiraTools` holds it as plain async services. `server.py` is the protocol
+    adapter. `__main__.py` runs it over stdio and logs to stderr.
+- **Run it:** `uv run python -m app.mira_mcp`. Inspect it with
+  `npx @modelcontextprotocol/inspector uv --directory backend run python -m app.mira_mcp`.
+- **Shared code:**
+  - `load_pricing`, `build_pool`, `build_tracing` and `studio_repo` in `app/api/main.py`
+    are now public, so the API and the MCP process build their dependencies the same way.
+  - `Tracing.turn` takes a trace name, so MCP calls get their own root trace.
+- **New table:** `mcp_requests` (caller, key, request hash, result) stores idempotency
+  keys.
+- **Tests:** `tests/integration/test_mira_mcp.py` has 9 tests over the real MCP protocol.
+  - Eight use the in-process client. They cover the tool listing, search (no drafts,
+    expired offers or prices), S02 parity with the website's streamed card, the no-price
+    hand-off flag, tool errors, enquiry confirmation and idempotency, cross-caller
+    refusal, and enquiries about a tour and dates.
+  - One launches the real `python -m app.mira_mcp` subprocess over stdio and gets $315
+    for S02.
+- **Results:**
+  - Eval MCP-QUOTE-PARITY and MCP-ENQUIRY pass (they were "planned" before).
+  - Backend: 302 passed, 2 skipped (both need a database).

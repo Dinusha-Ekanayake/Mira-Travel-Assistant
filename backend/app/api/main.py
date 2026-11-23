@@ -36,6 +36,7 @@ from app.observability.tracing import (
 )
 from app.pricing.overrides import load_overrides
 from app.rates.loader import load_rate_book
+from app.rates.models import RateBook, RateSettings
 from app.security.staff import LoginRateLimiter, StaffDirectory, make_user
 from app.studio.repo import InMemoryStudioRepo, StudioRepo
 from app.studio.service import StudioError, StudioService
@@ -44,7 +45,7 @@ from app.visitors.store import InMemoryVisitorStore, PgVisitorStore, VisitorStor
 logger = logging.getLogger("mira")
 
 
-def _build_tracing(settings: Settings) -> Tracing:
+def build_tracing(settings: Settings) -> Tracing:
     if not settings.tracing_enabled:
         logger.info("tracing disabled (MIRA_TRACING=false)")
         return Tracing()
@@ -61,7 +62,7 @@ def _build_tracing(settings: Settings) -> Tracing:
     )
 
 
-def _build_pool(settings: Settings) -> Any | None:
+def build_pool(settings: Settings) -> Any | None:
     """Connection pool for the PostgreSQL checkpointer; opened in the app lifespan.
 
     The saver itself is created in the lifespan because it needs a running event loop.
@@ -82,6 +83,17 @@ def _build_pool(settings: Settings) -> Any | None:
     return pool
 
 
+def load_pricing(settings: Settings) -> tuple[RateBook, RateSettings | None]:
+    """The rate workbook, plus demo overrides when configured (shared with the MCP server)."""
+    rate_book = load_rate_book(settings.workbook_path)
+    pricing_settings = None
+    if settings.pricing_overrides is not None:
+        overrides = load_overrides(settings.pricing_overrides, env=settings.env)
+        pricing_settings = overrides.apply(rate_book.settings)
+        logger.warning("demo pricing overrides active: %s", overrides.changed_keys())
+    return rate_book, pricing_settings
+
+
 def build_deps(
     settings: Settings,
     catalogue: Any,
@@ -90,12 +102,7 @@ def build_deps(
     store: QuoteStore | None = None,
     visitors: VisitorStore | None = None,
 ) -> GraphDeps:
-    rate_book = load_rate_book(settings.workbook_path)
-    pricing_settings = None
-    if settings.pricing_overrides is not None:
-        overrides = load_overrides(settings.pricing_overrides, env=settings.env)
-        pricing_settings = overrides.apply(rate_book.settings)
-        logger.warning("demo pricing overrides active: %s", overrides.changed_keys())
+    rate_book, pricing_settings = load_pricing(settings)
     return GraphDeps(
         catalogue=catalogue,
         rate_book=rate_book,
@@ -107,7 +114,7 @@ def build_deps(
     )
 
 
-def _studio_repo(pool: Any | None) -> StudioRepo:
+def studio_repo(pool: Any | None) -> StudioRepo:
     if pool is None:
         return InMemoryStudioRepo()
     from app.studio.pg_repo import PgStudioRepo
@@ -139,9 +146,9 @@ def create_app(
     settings = settings or get_settings()
     settings.assert_production_safe()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    configure_tracing(_build_tracing(settings))
+    configure_tracing(build_tracing(settings))
     catalogue = load_catalogue(settings.content_root)
-    pool = _build_pool(settings)
+    pool = build_pool(settings)
     checkpointer: BaseCheckpointSaver[Any] | None = MemorySaver() if pool is None else None
     if store is None:
         store = PgQuoteStore(pool) if pool is not None else InMemoryQuoteStore()
@@ -157,7 +164,7 @@ def create_app(
         catalogue=catalogue,
         content_root=settings.content_root,
         rate_book=deps.rate_book,
-        repo=_studio_repo(pool),
+        repo=studio_repo(pool),
     )
 
     @asynccontextmanager

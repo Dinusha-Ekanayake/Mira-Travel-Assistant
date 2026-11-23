@@ -75,7 +75,10 @@ class Tracing:
         return self._client is not None
 
     @contextmanager
-    def turn(self, thread_id: str, *, channel: str = "web") -> Iterator[SpanHandle]:
+    def turn(
+        self, thread_id: str, *, channel: str = "web", name: str = "traveller-turn"
+    ) -> Iterator[SpanHandle]:
+        """One root trace per traveller turn, or per standalone MCP tool call."""
         if self._client is None:
             yield SpanHandle()
             return
@@ -83,11 +86,11 @@ class Tracing:
 
         with (
             self._client.start_as_current_observation(
-                name="traveller-turn", as_type="agent", metadata={"channel": channel}
+                name=name, as_type="agent", metadata={"channel": channel}
             ) as root,
             propagate_attributes(
                 session_id=session_id_for(thread_id),
-                trace_name="traveller-turn",
+                trace_name=name,
                 tags=[channel, self._environment],
             ),
         ):

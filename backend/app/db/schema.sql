@@ -110,3 +110,13 @@ ALTER TABLE content_revisions ADD COLUMN IF NOT EXISTS restored_from TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS content_revisions_one_live
     ON content_revisions (doc_id) WHERE status = 'published';
 CREATE INDEX IF NOT EXISTS audit_events_subject_idx ON audit_events (subject, created_at DESC);
+
+-- Mira MCP: idempotency keys for state-changing tool calls, scoped by caller.
+CREATE TABLE IF NOT EXISTS mcp_requests (
+    principal     TEXT NOT NULL,
+    idem_key      TEXT NOT NULL,
+    request_hash  TEXT NOT NULL,
+    result        JSONB,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (principal, idem_key)
+);

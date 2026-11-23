@@ -65,3 +65,15 @@ Record the infant-cap interpretation in the README’s known judgments. For the 
 | Publish swaps one immutable catalogue snapshot | The live revision changes in one transaction (with a partial unique index for "one live revision per page"). The search index is rebuilt completely, then swapped with a single assignment. Readers see the old or the new catalogue, never a mix. |
 | Rollback publishes a copy; restoring removes the overlay | History is never rewritten. Rolling back to v1 creates v3 with `restored_from`, re-checked against today's rules. "Restore the original file" supersedes the studio version, and the shipped Markdown is served again. |
 | Shipped dataset files are never written | Studio revisions live in `content_revisions` and overlay the files at startup. This keeps the supplied dataset byte-identical. |
+
+## Mira MCP server (bonus, 23 Nov 2026)
+
+| Decision | Rationale |
+|---|---|
+| A thin adapter over the website's own services | `get_quote` calls the same `price_tour`, saves through the same `QuoteStore` and builds its fields with the website's `price_card` projection. Parity holds by construction, and a test compares it with the streamed card for S02. |
+| stdio transport, scoped to the local principal | The plan's test tool (MCP Inspector) and desktop clients launch servers over stdio, so the caller is the local OS user. A network transport would need real client authentication first; it is not exposed. |
+| Published content only | Drafts (T15) and expired offers (T14) return the same "not a published tour" error as an unknown id, so a caller cannot probe for hidden pages. Studio approvals are served because the process rebuilds the same catalogue overlay at startup. |
+| `create_enquiry` takes no contact details | The caller gets a private reference instead. This keeps personal data out of a channel with no consent or retention controls. |
+| Confirmation and idempotency for the only write tool | `confirm=true` is required. The key is reserved before the work runs and scoped to the caller. A retry returns the same reference (`replayed: true`); the same key with different arguments is refused. |
+| Ownership across callers | A quote can only be referenced by the caller that created it. Another caller gets the same answer as for an unknown id. |
+| One root trace per tool call | Each call gets a root trace with child spans for retrieval, pricing and saving. The trace holds no free-text notes and no query text, only its length. |
