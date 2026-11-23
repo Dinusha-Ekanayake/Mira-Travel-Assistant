@@ -88,3 +88,13 @@ CREATE TABLE IF NOT EXISTS audit_events (
     detail      JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Conversation threads bound to the browser that created them.
+CREATE TABLE IF NOT EXISTS thread_owners (
+    thread_id   TEXT PRIMARY KEY,
+    owner_ref   TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE checkouts ADD COLUMN IF NOT EXISTS contact JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE checkouts ADD COLUMN IF NOT EXISTS method TEXT NOT NULL DEFAULT 'test-approve';

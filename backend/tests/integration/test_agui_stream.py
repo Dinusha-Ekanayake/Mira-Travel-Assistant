@@ -199,3 +199,55 @@ def test_internal_errors_are_not_exposed(
     assert [e for e in events if e["type"] == "RUN_ERROR"]
     assert "Hotels!" not in json.dumps(events)
     assert "secret" not in json.dumps(events)
+
+
+def _action(name: str, context: dict[str, Any]) -> str:
+    return "A2UI user action:" + json.dumps({"name": name, "surfaceId": "s", "context": context})
+
+
+def test_book_this_trip_shows_a_booking_form_for_the_owned_quote(client: TestClient) -> None:
+    thread = f"t-{uuid.uuid4().hex}"
+    first = [{"id": "u1", "role": "user", "content": QUICK}]
+    quote_id = next(
+        c["quoteId"]
+        for c in _components(_run(client, thread, first))
+        if c["component"] == "PriceBreakdown"
+    )
+    follow = [
+        *first,
+        {"id": "u2", "role": "user", "content": _action("book_quote", {"quoteId": quote_id})},
+    ]
+    events = _run(client, thread, follow)
+    _assert_public_wire(events)
+    forms = [c for c in _components(events) if c["component"] == "BookingForm"]
+    assert len(forms) == 1
+    assert (forms[0]["quoteId"], forms[0]["payNowUsd"]) == (quote_id, 315)
+    assert forms[0]["paymentTerms"] == "full"
+
+
+def test_booking_someone_elses_quote_shows_no_form(client: TestClient) -> None:
+    first = [{"id": "u1", "role": "user", "content": QUICK}]
+    quote_id = next(
+        c["quoteId"]
+        for c in _components(_run(client, f"t-{uuid.uuid4().hex}", first))
+        if c["component"] == "PriceBreakdown"
+    )
+    # A different thread (a different owner) replays the action with the leaked quote id.
+    other = [{"id": "u1", "role": "user", "content": _action("book_quote", {"quoteId": quote_id})}]
+    events = _run(client, f"t-{uuid.uuid4().hex}", other)
+    _assert_public_wire(events)
+    assert not [c for c in _components(events) if c["component"] == "BookingForm"]
+    assert "don't have a quote" in _text(events)
+
+
+def test_send_my_question_creates_a_flagged_question_enquiry(
+    client: TestClient, store: InMemoryQuoteStore
+) -> None:
+    msg = [{"id": "u1", "role": "user", "content": _action("send_enquiry", {"kind": "question"})}]
+    events = _run(client, f"t-{uuid.uuid4().hex}", msg)
+    _assert_public_wire(events)
+    notices = [c for c in _components(events) if c["component"] == "HandoffNotice"]
+    assert notices
+    assert notices[0]["reference"].startswith("E-")
+    enquiry = store.enquiries[notices[0]["reference"]]
+    assert (enquiry.kind, enquiry.staff_flag) == ("question", True)

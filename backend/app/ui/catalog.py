@@ -110,6 +110,16 @@ class HandoffNotice(_Component):
     action: Action | None = None
 
 
+class BookingForm(_Component):
+    """Collects contact details and posts them straight to the checkout API (never the chat)."""
+
+    component: Literal["BookingForm"] = "BookingForm"
+    quote_id: str = Field(alias="quoteId", pattern=r"^Q-[A-Z0-9]{6,20}$")
+    tour_name: str = Field(alias="tourName", max_length=120)
+    pay_now_usd: int = Field(alias="payNowUsd", gt=0)
+    payment_terms: Literal["full", "deposit"] = Field(alias="paymentTerms")
+
+
 class SourceRef(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
@@ -126,7 +136,13 @@ class SourceCitation(_Component):
 
 
 AnyComponent = (
-    TourCard | StatusMessage | TravellerPicker | PriceBreakdown | HandoffNotice | SourceCitation
+    TourCard
+    | StatusMessage
+    | TravellerPicker
+    | PriceBreakdown
+    | HandoffNotice
+    | SourceCitation
+    | BookingForm
 )
 CatalogComponent = Annotated[AnyComponent, Field(discriminator="component")]
 _COMPONENT_ADAPTER: TypeAdapter[AnyComponent] = TypeAdapter(CatalogComponent)
@@ -138,6 +154,7 @@ COMPONENT_NAMES = frozenset(
         "PriceBreakdown",
         "HandoffNotice",
         "SourceCitation",
+        "BookingForm",
     }
 )
 

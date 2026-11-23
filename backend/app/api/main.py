@@ -15,6 +15,11 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.agent.agui import PublicMiraAgent
 from app.agent.deps import GraphDeps
 from app.agent.graph import build_graph
+from app.agent.runtime import configure_visitors
+from app.api.middleware import TrustedCallerMiddleware
+from app.api.routes_staff import router as staff_router
+from app.api.routes_traveller import router as traveller_router
+from app.booking.checkout import CheckoutRepo, CheckoutService, InMemoryCheckoutRepo, PgCheckoutRepo
 from app.booking.pg_store import PgQuoteStore, apply_schema
 from app.booking.store import InMemoryQuoteStore, QuoteStore
 from app.clock import clock_for
@@ -29,6 +34,8 @@ from app.observability.tracing import (
 )
 from app.pricing.overrides import load_overrides
 from app.rates.loader import load_rate_book
+from app.security.staff import LoginRateLimiter, StaffDirectory, make_user
+from app.visitors.store import InMemoryVisitorStore, PgVisitorStore, VisitorStore
 
 logger = logging.getLogger("mira")
 
@@ -77,6 +84,7 @@ def build_deps(
     *,
     llm: Any | None = None,
     store: QuoteStore | None = None,
+    visitors: VisitorStore | None = None,
 ) -> GraphDeps:
     rate_book = load_rate_book(settings.workbook_path)
     pricing_settings = None
@@ -91,7 +99,21 @@ def build_deps(
         clock=clock_for(settings.today),
         store=store or InMemoryQuoteStore(),
         pricing_settings=pricing_settings,
+        visitors=visitors or InMemoryVisitorStore(),
     )
+
+
+def _staff_directory(settings: Settings) -> StaffDirectory:
+    users = []
+    if settings.agent_password is not None:
+        users.append(make_user("agent", "agent", settings.agent_password.get_secret_value()))
+    if settings.approver_password is not None:
+        users.append(
+            make_user("approver", "approver", settings.approver_password.get_secret_value())
+        )
+    if not users:
+        logger.warning("no staff passwords configured: the staff page is disabled")
+    return StaffDirectory(users)
 
 
 def create_app(
@@ -99,17 +121,26 @@ def create_app(
     *,
     llm: Any | None = None,
     store: QuoteStore | None = None,
+    visitors: VisitorStore | None = None,
 ) -> FastAPI:
-    """Build the app. Tests inject a scripted ``llm`` and an inspectable ``store``."""
+    """Build the app. Tests inject a scripted ``llm`` and inspectable stores."""
     settings = settings or get_settings()
+    settings.assert_production_safe()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     configure_tracing(_build_tracing(settings))
     catalogue = load_catalogue(settings.content_root)
     pool = _build_pool(settings)
     checkpointer: BaseCheckpointSaver[Any] | None = MemorySaver() if pool is None else None
-    if store is None and pool is not None:
-        store = PgQuoteStore(pool)
-    deps = build_deps(settings, catalogue, llm=llm, store=store)
+    if store is None:
+        store = PgQuoteStore(pool) if pool is not None else InMemoryQuoteStore()
+    if visitors is None:
+        visitors = PgVisitorStore(pool) if pool is not None else InMemoryVisitorStore()
+    configure_visitors(visitors)
+    deps = build_deps(settings, catalogue, llm=llm, store=store, visitors=visitors)
     graph = build_graph(deps, checkpointer=checkpointer)
+    checkout_repo: CheckoutRepo = (
+        PgCheckoutRepo(pool) if pool is not None else InMemoryCheckoutRepo()
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -130,6 +161,24 @@ def create_app(
                 await pool.close()
 
     app = FastAPI(title="Mira", version="0.1.0", docs_url=None, redoc_url=None, lifespan=lifespan)
+    app.state.settings = settings
+    app.state.store = store
+    app.state.visitors = visitors
+    app.state.staff = _staff_directory(settings)
+    app.state.login_limiter = LoginRateLimiter()
+    app.state.checkout = CheckoutService(
+        store=store,
+        repo=checkout_repo,
+        rate_book=deps.rate_book,
+        clock=deps.clock,
+        pricing_settings=deps.pricing_settings,
+    )
+    app.include_router(traveller_router)
+    app.include_router(staff_router)
+    token = settings.internal_token.get_secret_value() if settings.internal_token else None
+    if token is None:
+        logger.warning("MIRA_INTERNAL_TOKEN not set: API trusts any local caller (dev only)")
+    app.add_middleware(TrustedCallerMiddleware, internal_token=token)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

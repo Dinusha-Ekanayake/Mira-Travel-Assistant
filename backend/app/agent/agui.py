@@ -16,7 +16,9 @@ from typing import Any
 from ag_ui.core import EventType, RunAgentInput, RunErrorEvent
 from copilotkit import LangGraphAGUIAgent
 
+from app.agent.runtime import get_visitors
 from app.observability.tracing import get_tracing
+from app.security.context import current_owner
 
 logger = logging.getLogger("mira.agui")
 
@@ -39,6 +41,7 @@ PUBLIC_EVENT_TYPES = frozenset(
     }
 )
 PUBLIC_ERROR_MESSAGE = "Something went wrong on our side. Please try again, or ask us to call you."
+FOREIGN_THREAD_MESSAGE = "This conversation isn't available here. Please start a new chat."
 
 
 class PublicMiraAgent(LangGraphAGUIAgent):
@@ -49,6 +52,13 @@ class PublicMiraAgent(LangGraphAGUIAgent):
         super().__init__(**kwargs)
 
     async def run(self, input: RunAgentInput) -> AsyncGenerator[Any, None]:
+        # A conversation belongs to the browser that started it; another visitor that
+        # presents the same thread id gets nothing from it (RETURN-FOREIGN-SESSION).
+        owner = current_owner(input.thread_id)
+        if not await get_visitors().claim_thread(input.thread_id, owner):
+            logger.warning("refused run on a thread owned by another visitor")
+            yield RunErrorEvent(type=EventType.RUN_ERROR, message=FOREIGN_THREAD_MESSAGE)
+            return
         # One root trace per traveller turn; graph nodes add child spans to it.
         with get_tracing().turn(input.thread_id) as turn:
             async for event in super().run(input):

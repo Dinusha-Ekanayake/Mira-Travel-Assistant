@@ -33,6 +33,9 @@ GENERATED: dict[str, str] = {
     "LANGFUSE_ADMIN_EMAIL": "admin@mira.local",
     "LANGFUSE_ADMIN_PASSWORD": _token(18),
     "MIRA_SESSION_SECRET": _token(32),
+    "MIRA_INTERNAL_TOKEN": _token(32),
+    "MIRA_AGENT_PASSWORD": _token(12),
+    "MIRA_APPROVER_PASSWORD": _token(12),
     # Start the Langfuse tracing stack with `docker compose up` (clear it to run lighter).
     "COMPOSE_PROFILES": "tracing",
 }
@@ -61,6 +64,8 @@ def main() -> int:
             handle.write("\n")
         handle.write(block)
     print(f"Added {len(missing)} generated value(s) to {ENV_PATH.name}.")
+    if "MIRA_AGENT_PASSWORD" in missing:
+        print("Staff page: http://localhost:3100/staff  (users: agent, approver; passwords in .env)")
     if "LANGFUSE_ADMIN_PASSWORD" in missing:
         print("Langfuse UI: http://localhost:3200  (login: admin@mira.local, password in .env)")
     if "OPENROUTER_API_KEY" not in present and "ANTHROPIC_API_KEY" not in present:

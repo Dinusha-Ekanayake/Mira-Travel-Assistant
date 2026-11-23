@@ -1,4 +1,4 @@
-"""Short scripted replies: off-topic, over-long input, booking (until checkout exists)."""
+"""Short scripted replies: off-topic and over-long input."""
 
 from __future__ import annotations
 
@@ -14,21 +14,12 @@ OFF_TOPIC = (
     "Would you like help finding a tour?"
 )
 TOO_LONG = "That message is a bit long for me. Could you tell me the key points in a few lines?"
-BOOKING_SOON = (
-    "Thanks. Online booking isn't open yet, so one of our team will contact you to confirm "
-    "this quote."
-)
 
 
 def make_simple() -> Any:
     async def simple(state: MiraState, config: RunnableConfig) -> dict[str, Any]:
         turn = state.get("turn") or {}
-        if turn.get("too_long"):
-            text = TOO_LONG
-        elif turn.get("intent") == "book":
-            text = BOOKING_SOON
-        else:
-            text = OFF_TOPIC
+        text = TOO_LONG if turn.get("too_long") else OFF_TOPIC
         return {"messages": [await say(text, config)], "last_question": None}
 
     return simple

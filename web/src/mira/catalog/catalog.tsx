@@ -3,6 +3,7 @@
 import { createCatalog } from "@copilotkit/a2ui-renderer";
 import { AlertTriangle, CheckCircle2, Info, MapPin, XCircle } from "lucide-react";
 
+import { BookingForm } from "./components/BookingForm";
 import { HandoffNotice, SourceCitation } from "./components/Notices";
 import { PriceBreakdown } from "./components/PriceBreakdown";
 import { TravellerPicker } from "./components/TravellerPicker";
@@ -101,6 +102,14 @@ export const miraCatalog = createCatalog(
       />
     ),
     SourceCitation: ({ props }) => <SourceCitation sources={props.sources} />,
+    BookingForm: ({ props }) => (
+      <BookingForm
+        quoteId={props.quoteId}
+        tourName={props.tourName}
+        payNowUsd={props.payNowUsd}
+        paymentTerms={props.paymentTerms}
+      />
+    ),
   },
   { catalogId: MIRA_CATALOG_ID, protocolVersion: "v0.9", includeBasicCatalog: false },
 );

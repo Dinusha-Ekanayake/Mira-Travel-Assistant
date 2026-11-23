@@ -189,3 +189,6 @@
 .mira-sources > svg { flex: 0 0 auto; margin-top: 2px; }
 .mira-sources ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .mira-source-title { color: var(--cc-text); font-weight: var(--cc-weight-semibold); }
+
+.mira-error { margin: 0; font-size: var(--cc-text-sm); color: var(--cc-coral); font-weight: var(--cc-weight-semibold); }
+.mira-booking .mira-primary { display: inline-flex; align-items: center; justify-content: center; gap: var(--cc-space-2); }

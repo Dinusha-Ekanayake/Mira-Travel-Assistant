@@ -18,7 +18,11 @@ Environment = Literal["dev", "test", "demo", "prod"]
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="MIRA_", env_file=REPO_ROOT / ".env", extra="ignore"
+        env_prefix="MIRA_",
+        env_file=REPO_ROOT / ".env",
+        extra="ignore",
+        # Allow Settings(field=...) in code and tests, not only the env-var aliases.
+        populate_by_name=True,
     )
 
     env: Environment = "dev"
@@ -65,6 +69,38 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("LANGFUSE_SECRET_KEY")
     )
+
+    # Calls from the web server must carry this token; only then is the forwarded
+    # visitor id trusted. Unset only in tests and local runs without the web tier.
+    internal_token: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("MIRA_INTERNAL_TOKEN")
+    )
+    session_secret: SecretStr = Field(
+        default=SecretStr("dev-only-insecure-session-secret-change-me"),
+        validation_alias=AliasChoices("MIRA_SESSION_SECRET"),
+    )
+    # Seeded staff accounts (passwords from the environment, hashed at startup).
+    agent_password: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("MIRA_AGENT_PASSWORD")
+    )
+    approver_password: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("MIRA_APPROVER_PASSWORD")
+    )
+    cookie_secure: bool = Field(default=False, validation_alias=AliasChoices("MIRA_COOKIE_SECURE"))
+
+    def assert_production_safe(self) -> None:
+        """Refuse to start in prod with development defaults."""
+        if self.env != "prod":
+            return
+        problems = []
+        if self.session_secret.get_secret_value().startswith("dev-only"):
+            problems.append("MIRA_SESSION_SECRET")
+        if self.internal_token is None:
+            problems.append("MIRA_INTERNAL_TOKEN")
+        if not self.cookie_secure:
+            problems.append("MIRA_COOKIE_SECURE")
+        if problems:
+            raise RuntimeError(f"unsafe production configuration: set {problems}")
 
     @property
     def workbook_path(self) -> Path:

@@ -44,6 +44,11 @@ services:
       LANGFUSE_UI_URL: http://localhost:3200
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      # Shared with the web server only: proves a request came through it.
+      MIRA_INTERNAL_TOKEN: ${MIRA_INTERNAL_TOKEN:?run scripts/bootstrap_env.py}
+      MIRA_SESSION_SECRET: ${MIRA_SESSION_SECRET:?run scripts/bootstrap_env.py}
+      MIRA_AGENT_PASSWORD: ${MIRA_AGENT_PASSWORD:?run scripts/bootstrap_env.py}
+      MIRA_APPROVER_PASSWORD: ${MIRA_APPROVER_PASSWORD:?run scripts/bootstrap_env.py}
     volumes:
       # The supplied dataset, mounted read-only: the app can never modify it.
       - ./GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset:/data/dataset:ro
@@ -63,7 +68,9 @@ services:
       dockerfile: web/Dockerfile
     restart: unless-stopped
     environment:
-      MIRA_AGENT_URL: http://api:8123/agent
+      MIRA_API_URL: http://api:8123
+      MIRA_INTERNAL_TOKEN: ${MIRA_INTERNAL_TOKEN:?run scripts/bootstrap_env.py}
+      MIRA_SESSION_SECRET: ${MIRA_SESSION_SECRET:?run scripts/bootstrap_env.py}
     ports:
       - 127.0.0.1:3100:3100
     depends_on:

@@ -30,3 +30,5 @@ class MiraState(PublicState, total=False):
     questions_asked: int
     last_question: str | None
     last_quote_id: str | None
+    # Set on the first turn of a new conversation from a returning visitor.
+    returning: bool

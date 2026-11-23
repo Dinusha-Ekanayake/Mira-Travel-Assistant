@@ -76,3 +76,7 @@ dev = [
     "types-openpyxl>=3.1.5.20261017",
     "types-pyyaml>=6.0.12.20261113",
 ]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's documented dependency-injection idiom.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Header"]

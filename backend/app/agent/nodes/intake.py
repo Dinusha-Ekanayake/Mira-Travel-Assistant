@@ -10,7 +10,7 @@ from langchain_core.runnables import RunnableConfig
 
 from app.agent.deps import GraphDeps
 from app.agent.events import parse_user_action
-from app.agent.nodes.common import get_trip, last_user_text
+from app.agent.nodes.common import get_trip, last_user_text, thread_ref
 from app.agent.router import Intent, RouterOutput, build_router_prompt
 from app.agent.state import MiraState
 from app.agent.trip import TripDetails, TripUpdate, merge_trip
@@ -22,7 +22,7 @@ MAX_INPUT_CHARS = 2_000
 _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-def make_input_guard() -> Any:
+def make_input_guard(deps: GraphDeps) -> Any:
     async def input_guard(state: MiraState, config: RunnableConfig) -> dict[str, Any]:
         text = last_user_text(state)
         action = parse_user_action(text)
@@ -31,6 +31,14 @@ def make_input_guard() -> Any:
             "action": action,
             "too_long": len(text) > MAX_INPUT_CHARS,
         }
+        update: dict[str, Any] = {"turn": turn, "returning": False}
+        if not state.get("trip"):
+            # New conversation: a returning visitor starts with what Mira already knows (R2).
+            profile = await deps.visitors.load(thread_ref(config))
+            if profile is not None and profile.trip:
+                update.update(
+                    trip=profile.trip, last_quote_id=profile.last_quote_id, returning=True
+                )
         with get_tracing().span(
             "input_guard", kind="guardrail", input=describe_user_text(text)
         ) as span:
@@ -38,9 +46,10 @@ def make_input_guard() -> Any:
                 output={
                     "action": action.get("name") if action else None,
                     "too_long": turn["too_long"],
+                    "returning_visitor": update["returning"],
                 }
             )
-        return {"turn": turn}
+        return update
 
     return input_guard
 
@@ -77,7 +86,7 @@ def _action_update(action: dict[str, Any], deps: GraphDeps) -> tuple[Intent, Tri
         except (TypeError, ValueError):
             return Intent.UNCLEAR, TripUpdate()
         return Intent.DISCOVER, update
-    if name in {"book_quote", "send_enquiry", "retry"}:
+    if name in {"book_quote", "send_enquiry"}:
         return Intent.BOOK, TripUpdate()
     return Intent.UNCLEAR, TripUpdate()
 

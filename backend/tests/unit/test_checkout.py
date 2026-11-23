@@ -1,0 +1,140 @@
+"""Mock checkout: ownership, price revalidation, idempotency and safe recovery."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from app.booking.checkout import (
+    CheckoutRequest,
+    CheckoutService,
+    Contact,
+    InMemoryCheckoutRepo,
+)
+from app.booking.store import InMemoryQuoteStore
+from app.clock import FixedClock
+from app.pricing.engine import price_tour
+from app.pricing.models import Party, QuoteRequest, StaffQuote
+from app.rates.models import RateBook
+
+pytestmark = pytest.mark.dataset
+OWNER = "o-owner"
+CONTACT = Contact(name="Test Traveller", email="traveller@example.org", phone="+44 20 7946 0000")
+
+
+def _key() -> str:
+    return uuid.uuid4().hex
+
+
+Setup = tuple[CheckoutService, InMemoryQuoteStore, InMemoryCheckoutRepo, str]
+
+
+def _setup(rate_book: RateBook) -> Setup:
+    store, repo = InMemoryQuoteStore(), InMemoryCheckoutRepo()
+    service = CheckoutService(
+        store=store, repo=repo, rate_book=rate_book, clock=FixedClock(date(2026, 11, 19))
+    )
+    quote = price_tour(
+        rate_book,
+        QuoteRequest(tour_id="T09", start_date=date(2027, 5, 3), party=Party(adults=2)),
+        today=date(2026, 11, 19),
+    )
+    assert isinstance(quote, StaffQuote)
+    saved = asyncio.run(store.save_quote(thread_ref=OWNER, quote=quote, trace_id=None))
+    return service, store, repo, saved.quote_id
+
+
+def _checkout(
+    service: CheckoutService, quote_id: str, method: str, key: str, owner: str = OWNER
+) -> Any:
+    request = CheckoutRequest(
+        quote_id=quote_id,
+        contact=CONTACT,
+        method=method,
+        idempotency_key=key,  # type: ignore[arg-type]
+    )
+    return asyncio.run(service.checkout(request, owner=owner))
+
+
+def test_successful_booking_charges_the_deposit(rate_book: RateBook) -> None:
+    service, _, repo, quote_id = _setup(rate_book)
+    result = _checkout(service, quote_id, "test-approve", _key())
+    assert result.status == "confirmed"
+    assert result.booking_ref
+    assert result.booking_ref.startswith("B-")
+    attempt = next(iter(repo.rows.values()))
+    assert attempt.amount_usd == Decimal(532)  # 25% deposit of USD 2,125
+    assert attempt.payments_taken == 1
+
+
+def test_declined_payment_takes_nothing_and_offers_a_way_forward(rate_book: RateBook) -> None:
+    service, _, repo, quote_id = _setup(rate_book)
+    result = _checkout(service, quote_id, "test-decline", _key())
+    assert result.status == "declined"
+    assert result.retry_allowed is True
+    assert "No money was taken" in result.message
+    assert next(iter(repo.rows.values())).payments_taken == 0
+
+
+def test_booking_failure_after_payment_retries_without_second_charge(rate_book: RateBook) -> None:
+    service, store, repo, quote_id = _setup(rate_book)
+    key = _key()
+    first = _checkout(service, quote_id, "test-booking-fails", key)
+    assert first.status == "booking_failed"
+    assert first.retry_allowed is True
+    assert "won't be charged twice" in first.message
+    assert any(e.kind == "booking_help" and e.staff_flag for e in store.enquiries.values())
+    retry = _checkout(service, quote_id, "test-booking-fails", key)
+    assert retry.status == "confirmed"
+    attempt = next(iter(repo.rows.values()))
+    assert attempt.payments_taken == 1
+    assert attempt.booking_attempts == 2
+
+
+def test_repeat_and_new_key_never_book_twice(rate_book: RateBook) -> None:
+    service, _, repo, quote_id = _setup(rate_book)
+    key = _key()
+    first = _checkout(service, quote_id, "test-approve", key)
+    again = _checkout(service, quote_id, "test-approve", key)
+    other_key = _checkout(service, quote_id, "test-approve", _key())
+    assert first.booking_ref == again.booking_ref == other_key.booking_ref
+    assert sum(r.payments_taken for r in repo.rows.values()) == 1
+
+
+def test_someone_elses_quote_is_not_found(rate_book: RateBook) -> None:
+    service, _, repo, quote_id = _setup(rate_book)
+    result = _checkout(service, quote_id, "test-approve", _key(), owner="o-intruder")
+    assert result.status == "not_found"
+    assert not repo.rows
+
+
+def test_changed_price_requires_confirmation(rate_book: RateBook) -> None:
+    service, store, repo, quote_id = _setup(rate_book)
+    cheaper = rate_book.settings.model_copy(update={"multi_day_tour_margin": Decimal("0.20")})
+    service = replace(service, pricing_settings=cheaper)
+    result = _checkout(service, quote_id, "test-approve", _key())
+    assert result.status == "price_changed"
+    assert result.new_quote_id
+    assert result.new_quote_id != quote_id
+    assert result.new_quote_id in store.quotes
+    assert not repo.rows  # nothing charged at the old price
+
+
+@pytest.mark.parametrize(
+    "contact",
+    [
+        {"name": "", "email": "a@b.co"},
+        {"name": "X", "email": "not-an-email"},
+        {"name": "X" * 101, "email": "a@b.co"},
+        {"name": "X", "email": "a@b.co", "phone": "call me maybe"},
+    ],
+)
+def test_contact_details_are_validated(contact: dict[str, str]) -> None:
+    with pytest.raises(ValueError):
+        Contact(**contact)

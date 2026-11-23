@@ -195,3 +195,47 @@ AI-tools section.
   docs, pricing core, content catalogue, agent layer, web, build, and line endings.
   The working tree was clean, the secret scan found nothing, the dataset bytes were
   verified unchanged, and no attribution lines were added.
+
+## 2026-11-23: Security boundary, visitors, checkout, staff API and booking
+
+- **Trust boundary.** The API now accepts calls only from the Next.js server.
+  - `TrustedCallerMiddleware` requires the shared `X-Mira-Internal` token (except
+    `/health` and `/ready`) and a well-formed visitor id.
+  - The browser never talks to the API directly. Next route handlers forward only
+    allowlisted headers.
+- **Anonymous visitors.** `proxy.ts` sets an HMAC-signed `mira_visitor` cookie
+  (HttpOnly, SameSite=Lax).
+  - The API stores only a SHA-256 owner reference.
+  - Each thread is claimed by its first owner (`thread_owners`). A different visitor
+    replaying that thread id gets a generic error and no data.
+  - Quotes and checkouts are looked up by `(id, owner)`, so a leaked quote id is useless
+    to anyone else.
+- **Staff.**
+  - Two roles, agent and approver, with scrypt-hashed passwords from `.env`.
+  - Login is rate-limited (5/min) and creates an 8h HttpOnly SameSite=Strict session.
+  - Every write needs a CSRF header.
+  - Enquiry queue and detail include staff-only quote lines, gross profit and the
+    Langfuse trace link. Status changes and notes are audited.
+- **Checkout (mock payment).** Contact details are posted by the BookingForm straight to
+  `/api/checkout`, never through the chat, the model, graph state or traces.
+  - Idempotency keys; the price is revalidated against today's rates before payment.
+  - Explicit payment and booking states; three test methods (approve, decline, booking
+    fails after payment).
+  - A retry after "booking failed" reuses the key and resumes the paid attempt, so the
+    traveller is never charged twice.
+  - A changed price creates a new quote; a no-longer-priceable trip becomes a flagged
+    `booking_help` enquiry.
+- **Booking node.**
+  - "Book this trip" shows a BookingForm (the brief's fifth required component) only
+    for a quote the visitor owns.
+  - "Send my question" creates a flagged `question` enquiry with a reference.
+  - A typed "I'd like to book" uses the visitor's last quote.
+  - Tests cover all three, including a cross-owner replay of a quote id (no form shown).
+- **Memory (consent-aware).** Returning visitors get a welcome that revalidates their
+  last quote. Browsing history is kept only with consent; withdrawing consent deletes it.
+- **Wiring.**
+  - compose passes the internal token, session secret and staff passwords (required;
+    `scripts/bootstrap_env.py` generates them).
+  - Local Next dev reads the repo-root `.env`.
+- **Gates:** backend ruff, format, mypy strict and pytest (248 passed, 1 skipped: needs a
+  test Postgres); web tsc and eslint clean.

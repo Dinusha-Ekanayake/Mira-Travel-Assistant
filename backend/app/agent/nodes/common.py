@@ -13,7 +13,8 @@ from app.agent.events import emit_surface, emit_text
 from app.agent.output_guard import check_reply
 from app.agent.state import MiraState
 from app.agent.trip import TripDetails
-from app.observability.tracing import get_tracing, session_id_for
+from app.observability.tracing import get_tracing
+from app.security.context import current_owner
 from app.ui.catalog import surface_json
 
 DECLINE_RULE_CHANGE = (
@@ -34,9 +35,12 @@ def get_trip(state: MiraState) -> TripDetails:
 
 
 def thread_ref(config: RunnableConfig) -> str:
-    """Opaque owner reference for saved quotes (a hash, never the raw thread id)."""
+    """Owner reference for saved quotes: the visitor's, else derived from the thread.
+
+    Always a one-way hash; never the raw visitor or thread id.
+    """
     thread = str((config.get("configurable") or {}).get("thread_id", "anonymous"))
-    return session_id_for(thread)
+    return current_owner(thread)
 
 
 async def say(text: str, config: RunnableConfig, *, cited_texts: Sequence[str] = ()) -> AIMessage:

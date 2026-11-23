@@ -83,6 +83,17 @@ export const miraDefinitions = {
       })
       .strict(),
   },
+  BookingForm: {
+    description: "Contact details and a test payment, posted straight to checkout.",
+    props: z
+      .object({
+        quoteId: z.string().regex(/^Q-[A-Z0-9]{6,20}$/),
+        tourName: z.string().max(120),
+        payNowUsd: z.number().int().positive(),
+        paymentTerms: z.enum(["full", "deposit"]),
+      })
+      .strict(),
+  },
   SourceCitation: {
     description: "The published sections an answer is based on.",
     props: z

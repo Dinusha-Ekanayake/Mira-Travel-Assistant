@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.booking.store import QuoteStore
 from app.clock import Clock
@@ -10,6 +10,7 @@ from app.content.catalogue import Catalogue
 from app.content.models import DocType
 from app.llm.client import LLMClient
 from app.rates.models import RateBook, RateSettings
+from app.visitors.store import InMemoryVisitorStore, VisitorStore
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class GraphDeps:
     clock: Clock
     store: QuoteStore
     pricing_settings: RateSettings | None = None  # demo override; None = workbook
+    visitors: VisitorStore = field(default_factory=InMemoryVisitorStore)
 
     @property
     def public_tour_ids(self) -> frozenset[str]:
