@@ -14,6 +14,8 @@ from langchain_core.runnables import RunnableConfig
 from app.agent.dates import describe_date
 from app.agent.deps import GraphDeps
 from app.agent.nodes.common import get_trip, opening, say, show, thread_ref
+from app.agent.nodes.discovery import tour_card
+from app.agent.recommend import explain, suggest_related
 from app.agent.state import MiraState
 from app.booking.store import enquiry_from_no_price
 from app.observability.tracing import get_tracing
@@ -122,10 +124,41 @@ def make_pricing(deps: GraphDeps) -> Any:
                 price_card(saved.quote_id, result, trip.year_inferred),
                 config,
             )
+            messages += await _suggestions(deps, request.tour_id, trip.destinations, owner, config)
             return {"messages": messages, "last_quote_id": saved.quote_id, "last_question": None}
         return await _no_price(deps, result, turn, owner, trace_id, config)
 
     return pricing
+
+
+async def _suggestions(
+    deps: GraphDeps,
+    tour_id: str,
+    preferred: tuple[str, ...] | list[str] | None,
+    owner: str,
+    config: RunnableConfig,
+) -> list[AnyMessage]:
+    """Related tours after a quote. Browsing history is read only with consent."""
+    profile = await deps.visitors.load(owner)
+    browsing = profile.browsing if profile is not None and profile.consent_browsing else None
+    with get_tracing().span(
+        "recommend", kind="tool", input={"consent": browsing is not None}
+    ) as span:
+        found = suggest_related(
+            deps.catalogue,
+            tour_id,
+            preferred_destinations=tuple(preferred or ()),
+            browsing=browsing,
+        )
+        span.update(output={"tour_ids": [s.tour_id for s in found]})
+    if not found:
+        return []
+    messages: list[AnyMessage] = [await say(explain(found), config)]
+    for i, suggestion in enumerate(found):
+        doc = deps.catalogue.public_document(suggestion.tour_id)
+        if doc is not None:
+            messages += await show(f"related-{doc.doc_id.lower()}", tour_card(doc, i + 1), config)
+    return messages
 
 
 async def _no_price(

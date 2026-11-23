@@ -77,3 +77,13 @@ Record the infant-cap interpretation in the README’s known judgments. For the 
 | Confirmation and idempotency for the only write tool | `confirm=true` is required. The key is reserved before the work runs and scoped to the caller. A retry returns the same reference (`replayed: true`); the same key with different arguments is refused. |
 | Ownership across callers | A quote can only be referenced by the caller that created it. Another caller gets the same answer as for an unknown id. |
 | One root trace per tool call | Each call gets a root trace with child spans for retrieval, pricing and saving. The trace holds no free-text notes and no query text, only its length. |
+
+## Consent-aware personalization (bonus, 23 Nov 2026)
+
+| Decision | Rationale |
+|---|---|
+| Suggestions appear after a quote, at most two, with no prices | A quote is the natural moment for "you might also like". Prices come only from a quote the traveller asks for. |
+| Without consent: shared destinations with the quoted tour, plus places the traveller named | Published tour relationships need no personal data. Volunteered preferences are what the traveller just said, not tracking. |
+| With consent: tours this browser engaged with also count (shared places, same category) | Browsing is read only when `consent_browsing` is true; the code receives `None` otherwise. |
+| The reply says which basis was used | Any suggestion that browsing contributed to is labelled "based on tours you've looked at", even when shared places also count. |
+| Off by default; withdrawal deletes the history and stops collection | This matches the plan. The switch in the chat header updates instantly and reverts if the save fails. |

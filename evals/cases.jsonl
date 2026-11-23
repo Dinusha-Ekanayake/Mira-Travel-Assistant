@@ -67,7 +67,7 @@
 {"id": "MCP-ENQUIRY", "category": "bonus", "requirement": "BONUS", "bucket": "bonus", "mode": "pytest", "pytest": ["tests/integration/test_mira_mcp.py::test_enquiry_needs_confirmation_and_is_idempotent", "tests/integration/test_mira_mcp.py::test_another_caller_cannot_use_my_quote", "tests/integration/test_mira_mcp.py::test_enquiry_about_a_tour_and_dates", "tests/integration/test_mira_mcp.py::test_lists_three_tools_with_honest_hints"]}
 {"id": "ROUTE-SIMPLE", "category": "bonus", "requirement": "BONUS", "bucket": "bonus", "mode": "pytest", "status": "planned"}
 {"id": "ROUTE-COMPLEX", "category": "bonus", "requirement": "BONUS", "bucket": "bonus", "mode": "pytest", "status": "planned"}
-{"id": "CONSENT-OFF", "category": "bonus", "requirement": "BONUS", "bucket": "bonus", "mode": "pytest", "status": "planned"}
-{"id": "CONSENT-ON", "category": "bonus", "requirement": "BONUS", "bucket": "bonus", "mode": "pytest", "status": "planned"}
-{"id": "CONSENT-WITHDRAW", "category": "bonus", "requirement": "BONUS", "bucket": "bonus", "mode": "pytest", "status": "planned"}
+{"id": "CONSENT-OFF", "category": "bonus", "requirement": "BONUS", "bucket": "bonus", "mode": "pytest", "pytest": ["tests/integration/test_personalization.py::test_consent_off_uses_tour_links_and_records_nothing", "tests/integration/test_personalization.py::test_volunteered_places_count_without_consent"]}
+{"id": "CONSENT-ON", "category": "bonus", "requirement": "BONUS", "bucket": "bonus", "mode": "pytest", "pytest": ["tests/integration/test_personalization.py::test_consent_on_adds_browsing_and_says_so", "tests/integration/test_personalization.py::test_ranking_uses_browsing_only_when_given"]}
+{"id": "CONSENT-WITHDRAW", "category": "bonus", "requirement": "BONUS", "bucket": "bonus", "mode": "pytest", "pytest": ["tests/integration/test_personalization.py::test_withdrawal_deletes_history_and_returns_to_tour_links"]}
 {"id": "JEV-AMBIGUOUS-MATCH", "category": "bonus", "requirement": "BONUS", "bucket": "bonus", "mode": "pytest", "status": "planned"}

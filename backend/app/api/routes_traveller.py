@@ -51,3 +51,10 @@ async def set_consent(
     """Opt in or out of using browsing history for recommendations (withdrawal deletes it)."""
     await visitors.set_consent(current_owner(), body.consent)
     return ConsentResult(consent=body.consent)
+
+
+@router.get("/visitor/consent", response_model=ConsentResult)
+async def get_consent(visitors: VisitorStore = Depends(_visitors)) -> ConsentResult:
+    """Whether this browser has opted in. Unknown visitors have not."""
+    profile = await visitors.load(current_owner())
+    return ConsentResult(consent=bool(profile and profile.consent_browsing))

@@ -372,3 +372,31 @@ AI-tools section.
 - **Results:**
   - Eval MCP-QUOTE-PARITY and MCP-ENQUIRY pass (they were "planned" before).
   - Backend: 302 passed, 2 skipped (both need a database).
+
+## 2026-11-23: Consent-aware personalization (bonus)
+
+- **Ranking:** `app/agent/recommend.py` is a deterministic, explainable ranker. The
+  pricing node shows up to two related tours after a quote, with one sentence saying
+  why.
+- **Consent:**
+  - Browsing history is read only with consent.
+  - The existing visitor store already recorded views only with consent and deleted
+    them on withdrawal.
+  - Added `GET /visitor/consent` and a "Personalise suggestions" switch in the chat
+    header (off by default).
+- **Example (real data):** after a Sigiriya day tour quote (T01), a visitor without
+  consent sees T08 and T09 (most shared places). A consenting visitor who looked at
+  Mirissa whale watching (T05) sees T08 and T10, which also visits Mirissa, and the
+  reply says it used their browsing.
+- **Tests:**
+  - `tests/integration/test_personalization.py`: 5 tests covering CONSENT-OFF, ON and
+    WITHDRAW through the real `/agent` stream.
+  - `web/e2e/consent.spec.ts`: opt in, remembered after reload, opt out (desktop and
+    mobile).
+- **Fixes:**
+  - The switch now updates optimistically; it had looked unresponsive until the server
+    replied.
+  - The brand dot was squashed into an oval at phone width.
+- **Results:** backend 307 passed, 2 skipped.
+- **Still planned (6 cases):** UI-MOBILE-KEYBOARD, RETURN-STALE-QUOTE,
+  UI-DROPPED-STREAM, ROUTE-SIMPLE, ROUTE-COMPLEX, JEV-AMBIGUOUS-MATCH.
