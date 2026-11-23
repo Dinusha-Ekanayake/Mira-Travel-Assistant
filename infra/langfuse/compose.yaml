@@ -4,7 +4,9 @@
 #  - only the Langfuse UI is published, on 127.0.0.1:3200; everything else stays internal;
 #  - Langfuse telemetry is off and the unused AI gateway is removed;
 #  - an org, project and API key pair are provisioned at first start so tracing works
-#    without manual setup.
+#    without manual setup;
+#  - every service is in the "tracing" profile (on by default via COMPOSE_PROFILES in .env)
+#    and memory-limited, so the app can run without Langfuse on smaller machines.
 x-langfuse-env: &langfuse-env
   NEXTAUTH_URL: http://localhost:3200
   DATABASE_URL: postgresql://postgres:${LANGFUSE_DB_PASSWORD:?run scripts/bootstrap_env.py}@langfuse-db:5432/postgres
@@ -37,6 +39,8 @@ x-langfuse-env: &langfuse-env
 
 services:
   langfuse-worker:
+    profiles: ["tracing"]
+    mem_limit: 768m
     image: docker.langfuse.com/langfuse/langfuse-worker:${LANGFUSE_IMAGE_TAG:-4}
     restart: unless-stopped
     depends_on: &langfuse-deps
@@ -47,6 +51,8 @@ services:
     environment: *langfuse-env
 
   langfuse-web:
+    profiles: ["tracing"]
+    mem_limit: 768m
     image: docker.langfuse.com/langfuse/langfuse:${LANGFUSE_IMAGE_TAG:-4}
     restart: unless-stopped
     depends_on: *langfuse-deps
@@ -73,6 +79,8 @@ services:
       start_period: 30s
 
   clickhouse:
+    profiles: ["tracing"]
+    mem_limit: 1536m
     image: docker.io/clickhouse/clickhouse-server:26.3.62.3
     restart: unless-stopped
     user: "101:101"
@@ -91,6 +99,8 @@ services:
       start_period: 5s
 
   minio:
+    profiles: ["tracing"]
+    mem_limit: 256m
     image: cgr.dev/chainguard/minio
     restart: unless-stopped
     entrypoint: sh
@@ -107,6 +117,8 @@ services:
       retries: 15
 
   redis:
+    profiles: ["tracing"]
+    mem_limit: 256m
     image: docker.io/redis:7
     restart: unless-stopped
     command: --requirepass ${LANGFUSE_REDIS_PASSWORD:?run scripts/bootstrap_env.py} --maxmemory-policy noeviction
@@ -121,6 +133,8 @@ services:
       REDIS_PASSWORD: ${LANGFUSE_REDIS_PASSWORD:?run scripts/bootstrap_env.py}
 
   langfuse-db:
+    profiles: ["tracing"]
+    mem_limit: 384m
     image: docker.io/postgres:17
     restart: unless-stopped
     environment:

@@ -2,6 +2,7 @@
 #   python scripts/bootstrap_env.py   # once: generates local secrets into .env
 #   docker compose up --build
 # Web: http://localhost:3100   API: http://localhost:8123   Traces: http://localhost:3200
+# Without tracing (lighter): COMPOSE_PROFILES= docker compose up --build
 name: mira
 
 include:
@@ -9,6 +10,7 @@ include:
 
 services:
   app-db:
+    mem_limit: 384m
     image: docker.io/postgres:17
     restart: unless-stopped
     environment:
@@ -27,6 +29,7 @@ services:
       retries: 20
 
   api:
+    mem_limit: 768m
     build: ./backend
     restart: unless-stopped
     environment:
@@ -54,6 +57,7 @@ services:
         required: false
 
   web:
+    mem_limit: 512m
     build:
       context: .
       dockerfile: web/Dockerfile

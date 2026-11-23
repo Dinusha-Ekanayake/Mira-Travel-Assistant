@@ -1,0 +1,90 @@
+-- Mira operational schema. Idempotent: applied at API startup.
+-- Staff-only data (costs, margins, notes) lives here and never in browser-bound state.
+
+CREATE TABLE IF NOT EXISTS quotes (
+    quote_id          TEXT PRIMARY KEY,
+    thread_ref        TEXT NOT NULL,
+    tour_id           TEXT NOT NULL,
+    start_date        DATE NOT NULL,
+    price_usd         NUMERIC(12, 2) NOT NULL CHECK (price_usd > 0),
+    deposit_usd       NUMERIC(12, 2) NOT NULL CHECK (deposit_usd > 0),
+    cost_usd          NUMERIC(12, 2) NOT NULL,
+    gross_profit_pct  NUMERIC(6, 2) NOT NULL,
+    staff_quote       JSONB NOT NULL,
+    trace_id          TEXT,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS quotes_thread_idx ON quotes (thread_ref, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS enquiries (
+    enquiry_id   TEXT PRIMARY KEY,
+    thread_ref   TEXT NOT NULL,
+    kind         TEXT NOT NULL CHECK (kind IN ('quote', 'no_price', 'custom_trip', 'not_in_catalogue', 'booking_help', 'question')),
+    reason       TEXT NOT NULL,
+    staff_flag   BOOLEAN NOT NULL,
+    summary      JSONB NOT NULL,
+    trace_id     TEXT,
+    quote_id     TEXT REFERENCES quotes (quote_id),
+    status       TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'contacted', 'quoted', 'won', 'lost')),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS enquiries_status_idx ON enquiries (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS enquiry_notes (
+    note_id      BIGSERIAL PRIMARY KEY,
+    enquiry_id   TEXT NOT NULL REFERENCES enquiries (enquiry_id),
+    author       TEXT NOT NULL,
+    body         TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 2000),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Mock checkout: explicit states and idempotency keys so a retry never charges twice.
+CREATE TABLE IF NOT EXISTS checkouts (
+    checkout_id      TEXT PRIMARY KEY,
+    quote_id         TEXT NOT NULL REFERENCES quotes (quote_id),
+    thread_ref       TEXT NOT NULL,
+    idempotency_key  TEXT NOT NULL UNIQUE,
+    payment_state    TEXT NOT NULL CHECK (payment_state IN ('pending', 'paid', 'declined')),
+    booking_state    TEXT NOT NULL CHECK (booking_state IN ('pending', 'confirmed', 'failed')),
+    amount_usd       NUMERIC(12, 2) NOT NULL,
+    booking_ref      TEXT,
+    attempts         INT NOT NULL DEFAULT 1,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Returning visitors: what Mira already knows, keyed by an opaque visitor reference.
+CREATE TABLE IF NOT EXISTS visitors (
+    visitor_ref        TEXT PRIMARY KEY,
+    trip               JSONB NOT NULL DEFAULT '{}'::jsonb,
+    last_quote_id      TEXT REFERENCES quotes (quote_id),
+    consent_browsing   BOOLEAN NOT NULL DEFAULT false,
+    browsing           JSONB NOT NULL DEFAULT '[]'::jsonb,
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Content studio: drafts and approved revisions with an audit trail.
+CREATE TABLE IF NOT EXISTS content_revisions (
+    revision_id   TEXT PRIMARY KEY,
+    doc_id        TEXT NOT NULL,
+    version       INT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('draft', 'rejected', 'published', 'superseded')),
+    markdown      TEXT NOT NULL,
+    command       TEXT NOT NULL,
+    checks        JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_by    TEXT NOT NULL,
+    reviewed_by   TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    reviewed_at   TIMESTAMPTZ,
+    UNIQUE (doc_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+    event_id    BIGSERIAL PRIMARY KEY,
+    actor       TEXT NOT NULL,
+    action      TEXT NOT NULL,
+    subject     TEXT NOT NULL,
+    detail      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

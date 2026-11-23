@@ -15,6 +15,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.agent.agui import PublicMiraAgent
 from app.agent.deps import GraphDeps
 from app.agent.graph import build_graph
+from app.booking.pg_store import PgQuoteStore, apply_schema
 from app.booking.store import InMemoryQuoteStore, QuoteStore
 from app.clock import clock_for
 from app.config import Settings, get_settings
@@ -105,6 +106,8 @@ def create_app(
     catalogue = load_catalogue(settings.content_root)
     pool = _build_pool(settings)
     checkpointer: BaseCheckpointSaver[Any] | None = MemorySaver() if pool is None else None
+    if store is None and pool is not None:
+        store = PgQuoteStore(pool)
     deps = build_deps(settings, catalogue, llm=llm, store=store)
     graph = build_graph(deps, checkpointer=checkpointer)
 
@@ -116,6 +119,7 @@ def create_app(
             await pool.open(wait=True, timeout=30)
             saver = AsyncPostgresSaver(pool)
             await saver.setup()
+            await apply_schema(pool)
             graph.checkpointer = saver  # attached before the first request is served
             logger.info("PostgreSQL checkpointer ready")
         try:

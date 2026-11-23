@@ -33,6 +33,8 @@ GENERATED: dict[str, str] = {
     "LANGFUSE_ADMIN_EMAIL": "admin@mira.local",
     "LANGFUSE_ADMIN_PASSWORD": _token(18),
     "MIRA_SESSION_SECRET": _token(32),
+    # Start the Langfuse tracing stack with `docker compose up` (clear it to run lighter).
+    "COMPOSE_PROFILES": "tracing",
 }
 
 
