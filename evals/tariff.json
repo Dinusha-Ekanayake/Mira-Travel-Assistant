@@ -1,0 +1,10 @@
+{
+  "date": "2026-11-23",
+  "provider": "OpenRouter",
+  "source": "https://openrouter.ai/api/v1/models (pricing.prompt / pricing.completion, converted to USD per million tokens). Mira calls Claude through OpenRouter, so spend is estimated at these rates.",
+  "usd_per_mtok": {
+    "anthropic/claude-opus-5.5": {"input": 4.0, "output": 20.0},
+    "anthropic/claude-sonnet-5.5": {"input": 2.0, "output": 10.0},
+    "anthropic/claude-haiku-5.5": {"input": 0.10, "output": 0.50}
+  }
+}

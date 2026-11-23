@@ -127,7 +127,7 @@ export function BookingForm({ quoteId, tourName, payNowUsd, paymentTerms }: Prop
               aria-describedby={show("email") ? `${id}-email-err` : undefined} />
           </Field>
           <Field id={`${id}-phone`} label="Phone (optional)" error={show("phone")}>
-            <input id={`${id}-phone`} className="mira-input" type="tel" autoComplete="tel" maxLength={20}
+            <input id={`${id}-phone`} className="mira-input" type="tel" autoComplete="tel" maxLength={20} placeholder="+94 77 123 4567"
               value={phone} onChange={(e) => setPhone(e.target.value)} aria-invalid={!!show("phone")}
               aria-describedby={show("phone") ? `${id}-phone-err` : undefined} />
           </Field>

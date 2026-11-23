@@ -29,3 +29,6 @@ graphify-out/
 # Playwright output
 web/test-results/
 web/playwright-report/
+
+# Raw evaluation runs (the curated baseline report is committed separately)
+reports/eval-*

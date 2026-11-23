@@ -203,6 +203,3 @@ def create_app(
         path="/agent",
     )
     return app
-
-
-app = create_app()

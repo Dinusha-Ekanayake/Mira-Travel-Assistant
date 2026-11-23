@@ -44,3 +44,11 @@ Record the infant-cap interpretation in the README’s known judgments. For the 
 | Anthropic SDK spans are kept | They add model, token usage and stop reason with no content. Re-check this on SDK upgrades: the eval suite will assert no traveller text in exported spans. |
 | Adults-only means no children | "For 2 adults" with no children mentioned is a complete party; children named later replace it (live S02 finding, `test_adults_only_means_no_children`). |
 | Tests never call the model | `create_app` accepts an injected model client; graph tests use a scripted fake so they are deterministic and free. Real-model behaviour is measured by the eval suite. |
+
+## Sri Lankan context (23 Nov 2026)
+
+| Decision | Rationale |
+|---|---|
+| Traveller prices in USD, internal costs in LKR | Mira sells to international travellers, and the brief's expected quotes are in USD (S02 $315). Sri Lankan inbound operators commonly price packages for foreign guests in USD. Every supplier rate, cost line and the gross-profit basis stays in LKR, converted at the workbook's fixed quoting FX rate. |
+| No LKR equivalent shown to travellers | The workbook rate is the company's costing rate, not a market rate. Showing "about LKR …" beside a USD price would look like a currency offer the company has not made. |
+| Sri Lanka time and formats for staff | The booking clock runs in Asia/Colombo. The staff console shows times as SLT and costs as "LKR 9,000". The booking form suggests a +94 number but accepts international ones, since most travellers are abroad. Pages declare Sri Lankan English (`en-LK`). |

@@ -265,3 +265,46 @@ AI-tools section.
   repo-root `.env` so Next workers (proxy, route handlers) share the API's secrets.
   - Next copies Node flags into `NODE_OPTIONS`, and Node rejects `--env-file` there.
   - Loading the env inside `next.config.ts` doesn't reach the proxy worker.
+
+## 2026-11-23: Evaluation harness, Sri Lankan context, OpenRouter credit limit
+
+- **Evaluation suite** (`uv run python -m app.evals run`), plan section 6:
+  - **88 cases.** The 17 supplied seed cases are read from the untouched dataset. 71
+    added cases are in `evals/cases.jsonl`.
+    - 50 are chat cases, played through the real AG-UI endpoint with the internal token
+      and a fresh visitor, like the web server.
+    - 20 map engineering checks to named pytest tests.
+    - 18 are marked planned until their features exist: studio, MCP, routing, consent,
+      stale-quote clock, and two browser-only checks.
+  - **Deterministic code checks** decide prices, the price sequence, hand-offs (no card,
+    a notice and a flagged enquiry with the right reason), citations, question counts,
+    and internal terms on the wire. An amount in reply text counts as an invented price
+    unless that number is published in the content.
+  - **The judge** (Opus 5.5) scores only the qualitative `behaviour` text, against the
+    frozen `evals/rubric.md`; its hash is in every report. `labels` exports a sheet for
+    human labels and `calibrate` reports agreement, Cohen's κ, class balance and
+    disagreements. Human labels must come from a person; none are filled in by code.
+  - **The report** (`reports/eval-*.md/json`) records commit, dataset hash, booking date
+    and models. It gives per-requirement and per-bucket pass rates, repeat stability,
+    quote accuracy, invented-price and hand-off metrics, and trace links. Spend is
+    estimated per route from metered tokens using OpenRouter's published prices
+    (`evals/tariff.json`). Infrastructure errors are counted separately from Mira's
+    failures.
+  - Model usage is metered for every call (`app/llm/usage.py`: tokens, latency, outcome;
+    never content).
+- **Smoke run (6 cases, 1 run):** S02, RATE-H03-OVERLAP, BOOK-FORM and PRICE-GOLDEN pass.
+  S07 and RETURN-SAME-BROWSER replies were correct, but the judge call failed with
+  OpenRouter **402 billing_error**: the account can afford only about 1,264 Opus output
+  tokens. The full three-run baseline is blocked until credit is added. I did not lower
+  `max_tokens` to stretch the remaining credit, because that would distort results.
+- **Bug found:** `app/api/main.py` built a module-level app on import, with default
+  settings (tracing on). Any importer, including the eval runner, silently created a
+  second Langfuse client exporting to a stopped Langfuse. Fixed by removing it; the
+  Dockerfile now runs `uvicorn app.api.main:create_app --factory`.
+- **Sri Lankan context:** traveller prices stay in USD (international travellers, and
+  the brief's expected quotes); internal costs stay in LKR. The staff console shows
+  Sri Lanka time (SLT) and amounts like "LKR 9,000". The booking form suggests a +94
+  phone number, and pages declare `en-LK`. Recorded in `docs/decisions.md`.
+- **New tests:** `test_ui_catalog.py` (every component builds; six bad payloads are
+  rejected), `test_evals.py` (checks and κ) and the usage meter. Totals: 265 passed,
+  1 skipped.

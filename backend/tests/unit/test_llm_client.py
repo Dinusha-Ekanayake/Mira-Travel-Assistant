@@ -132,3 +132,15 @@ def test_schema_is_closed_and_fully_required() -> None:
     schema = _strict_schema(Intent)
     assert schema["additionalProperties"] is False
     assert set(schema["required"]) == {"intent", "adults"}
+
+
+def test_every_call_is_metered_with_tokens_and_outcome() -> None:
+    from app.llm.usage import get_meter
+
+    mark = get_meter().mark()
+    _call(_Response([_Block('{"intent": "quote", "adults": 2}')]))
+    _call(_Response([_Block("")], stop_reason="refusal"))
+    records = get_meter().since(mark)
+    assert [(r.call, r.outcome) for r in records] == [("router", "ok"), ("router", "refusal")]
+    assert (records[0].input_tokens, records[0].output_tokens) == (10, 5)
+    assert records[0].model == _settings().model_fast

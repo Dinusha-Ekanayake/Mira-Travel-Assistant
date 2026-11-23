@@ -3,6 +3,7 @@
 import { ExternalLink, Flag } from "lucide-react";
 import { useState } from "react";
 
+import { formatMoney, formatSriLankaTime } from "./format";
 import { STATUSES, StaffApiError, safeLink, staffApi, type EnquiryDetail as Detail, type EnquiryStatus } from "./api";
 
 type Props = { detail: Detail; onChanged: () => void };
@@ -56,7 +57,7 @@ export function EnquiryDetail({ detail, onChanged }: Props) {
 
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted">Reason</dt><dd>{enquiry.reason}</dd>
-        <dt className="text-muted">Created</dt><dd>{new Date(enquiry.created_at).toLocaleString("en-GB")}</dd>
+        <dt className="text-muted">Created</dt><dd>{formatSriLankaTime(enquiry.created_at)}</dd>
         {Object.entries(enquiry.summary).map(([key, value]) => (
           <SummaryRow key={key} label={key} value={value} />
         ))}
@@ -68,7 +69,8 @@ export function EnquiryDetail({ detail, onChanged }: Props) {
             Quote {quote.quote_id}: {quote.tour_name} ({quote.tour_id}) from {quote.start_date}
           </h3>
           <p className="text-sm">
-            Price <strong>${quote.price_usd}</strong> · deposit ${quote.deposit_usd} · cost ${quote.cost_usd} ·
+            Price <strong>{formatMoney("USD", quote.price_usd)}</strong> · deposit {formatMoney("USD", quote.deposit_usd)} ·
+            cost {formatMoney("USD", quote.cost_usd)} ·
             gross profit <strong>{quote.gross_profit_pct}%</strong> · vehicle {quote.vehicle}
           </p>
           <div className="overflow-x-auto">
@@ -82,8 +84,8 @@ export function EnquiryDetail({ detail, onChanged }: Props) {
                   <tr key={i} className="border-t border-line">
                     <td className="py-1 pr-3">{line.description}</td>
                     <td className="pr-3">{line.quantity}</td>
-                    <td className="pr-3">{line.currency} {line.unit_amount}</td>
-                    <td className="pr-3">{line.currency} {line.amount}</td>
+                    <td className="pr-3">{formatMoney(line.currency, line.unit_amount)}</td>
+                    <td className="pr-3">{formatMoney(line.currency, line.amount)}</td>
                     <td className="text-muted">{line.source}</td>
                   </tr>
                 ))}
@@ -106,7 +108,7 @@ export function EnquiryDetail({ detail, onChanged }: Props) {
             {enquiry.notes.map((n, i) => (
               <li key={i} className="rounded border border-line p-2 text-sm">
                 <p className="whitespace-pre-wrap">{n.body}</p>
-                <p className="text-muted">{n.author} · {new Date(n.created_at).toLocaleString("en-GB")}</p>
+                <p className="text-muted">{n.author} · {formatSriLankaTime(n.created_at)}</p>
               </li>
             ))}
           </ul>

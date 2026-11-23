@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, Literal, TypeVar
 
@@ -21,6 +22,7 @@ import anthropic
 from pydantic import BaseModel, ValidationError
 
 from app.config import Settings
+from app.llm.usage import UsageRecord, get_meter
 from app.observability.tracing import get_tracing
 
 logger = logging.getLogger("mira.llm")
@@ -106,6 +108,21 @@ class LLMClient:
             return LLMFailure("not_configured", "no model credentials configured")
         model = self._models[route]
         tracing = get_tracing()
+        started = time.perf_counter()
+        usage_counts = [0, 0]
+
+        def meter(outcome: str) -> None:
+            get_meter().record(
+                UsageRecord(
+                    call=name,
+                    model=model,
+                    input_tokens=usage_counts[0],
+                    output_tokens=usage_counts[1],
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                    outcome=outcome,
+                )
+            )
+
         with tracing.generation(
             name, model=model, input=trace_input or {"messages": len(messages)}
         ) as gen:
@@ -121,27 +138,33 @@ class LLMClient:
                 )
             except anthropic.APITimeoutError as exc:
                 gen.update(level="ERROR", metadata={"failure": "timeout"})
+                meter("timeout")
                 return LLMFailure("timeout", str(exc))
             except anthropic.APIError as exc:
                 gen.update(level="ERROR", metadata={"failure": type(exc).__name__})
                 logger.warning("model call %s failed: %s", name, type(exc).__name__)
+                meter("api_error")
                 return LLMFailure("api_error", type(exc).__name__)
 
             usage = getattr(response, "usage", None)
             if usage is not None:
+                usage_counts[:] = [usage.input_tokens, usage.output_tokens]
                 tracing.record_usage(
                     gen, input_tokens=usage.input_tokens, output_tokens=usage.output_tokens
                 )
             if response.stop_reason == "refusal":
                 gen.update(level="WARNING", metadata={"stop_reason": "refusal"})
+                meter("refusal")
                 return LLMFailure("refusal", "model declined the request")
             text = "".join(b.text for b in response.content if getattr(b, "type", "") == "text")
             try:
                 parsed = output_model.model_validate(json.loads(text))
             except (json.JSONDecodeError, ValidationError) as exc:
                 gen.update(level="ERROR", metadata={"failure": "invalid_output"})
+                meter("invalid_output")
                 return LLMFailure("invalid_output", str(exc)[:300])
             gen.update(
                 output=parsed.model_dump(mode="json"), metadata={"stop": response.stop_reason}
             )
+            meter("ok")
             return parsed
