@@ -91,6 +91,8 @@ class QuoteStore(Protocol):
 
     async def get_enquiry(self, enquiry_id: str) -> SavedEnquiry | None: ...
 
+    async def quote_enquiry_id(self, quote_id: str) -> str | None: ...
+
     async def add_note(self, enquiry_id: str, *, author: str, body: str) -> SavedEnquiry | None: ...
 
     async def set_status(
@@ -189,6 +191,16 @@ class InMemoryQuoteStore:
 
     async def get_enquiry(self, enquiry_id: str) -> SavedEnquiry | None:
         return self.enquiries.get(enquiry_id)
+
+    async def quote_enquiry_id(self, quote_id: str) -> str | None:
+        return next(
+            (
+                e.enquiry_id
+                for e in self.enquiries.values()
+                if e.quote_id == quote_id and e.kind == "quote"
+            ),
+            None,
+        )
 
     async def add_note(self, enquiry_id: str, *, author: str, body: str) -> SavedEnquiry | None:
         current = self.enquiries.get(enquiry_id)

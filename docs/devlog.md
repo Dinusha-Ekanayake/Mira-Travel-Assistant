@@ -239,3 +239,29 @@ AI-tools section.
   - Local Next dev reads the repo-root `.env`.
 - **Gates:** backend ruff, format, mypy strict and pytest (248 passed, 1 skipped: needs a
   test Postgres); web tsc and eslint clean.
+
+## 2026-11-23: Staff console, booking end to end, local dev launcher
+
+- **Staff console** at `/staff`:
+  - Sign-in, enquiry queue with a status filter, and a detail view.
+  - The detail view shows staff-only quote lines with workbook cell sources, cost,
+    gross profit, notes, status and a link to the Langfuse trace.
+  - API responses are validated with Zod; only http(s) trace links are followed.
+- **A confirmed online booking** marks the quote's enquiry `won` and adds a system note
+  with the booking reference, amount and checkout id (never contact details). Tests
+  were written first and seen failing.
+- **Playwright journey** (`e2e/booking-and-staff.spec.ts`), run against the real model:
+  1. Quote: S02, $315.
+  2. Book this trip, check form validation, pay with a test card, see the booking
+     confirmed. Contact details never appear in the chat.
+  3. Staff sign-in shows the same quote with cost $220.00 and gross profit 30.16%; adding
+     a note works.
+  4. The anonymous staff API returns 401.
+
+  All three pass.
+  - A first, weaker note assertion passed while the note text was still in the textarea.
+    It was tightened to require a rendered note.
+- **Local dev:** `npm run dev` now goes through `scripts/dev.mjs`, which loads the
+  repo-root `.env` so Next workers (proxy, route handlers) share the API's secrets.
+  - Next copies Node flags into `NODE_OPTIONS`, and Node rejects `--env-file` there.
+  - Loading the env inside `next.config.ts` doesn't reach the proxy worker.

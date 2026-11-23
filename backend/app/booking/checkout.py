@@ -12,6 +12,7 @@ Contact details are stored with the checkout for staff and never logged or trace
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -27,6 +28,9 @@ from app.clock import Clock
 from app.pricing.engine import price_tour
 from app.pricing.models import StaffQuote
 from app.rates.models import RateBook, RateSettings
+
+SYSTEM_ACTOR = "checkout"
+logger = logging.getLogger("mira.checkout")
 
 PaymentMethod = Literal["test-approve", "test-decline", "test-booking-fails"]
 CheckoutStatus = Literal[
@@ -247,7 +251,24 @@ class CheckoutService:
             updated_at=datetime.now(UTC),
         )
         await self.repo.save(confirmed)
+        await self._record_booking(confirmed)
         return self._confirmed(confirmed)
+
+    async def _record_booking(self, attempt: CheckoutAttempt) -> None:
+        """Close the staff enquiry for this quote. Never fails the (already paid) booking."""
+        try:
+            enquiry_id = await self.store.quote_enquiry_id(attempt.quote_id)
+            if enquiry_id is None:
+                return
+            await self.store.set_status(enquiry_id, "won", actor=SYSTEM_ACTOR)
+            await self.store.add_note(
+                enquiry_id,
+                author=SYSTEM_ACTOR,
+                body=f"Booked online: {attempt.booking_ref}, USD {attempt.amount_usd} paid "
+                f"({attempt.method}), checkout {attempt.checkout_id}.",
+            )
+        except Exception:
+            logger.exception("could not update the enquiry for checkout %s", attempt.checkout_id)
 
     @staticmethod
     def _confirmed(attempt: CheckoutAttempt) -> CheckoutResult:

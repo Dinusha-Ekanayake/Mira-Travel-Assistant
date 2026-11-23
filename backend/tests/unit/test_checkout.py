@@ -138,3 +138,22 @@ def test_changed_price_requires_confirmation(rate_book: RateBook) -> None:
 def test_contact_details_are_validated(contact: dict[str, str]) -> None:
     with pytest.raises(ValueError):
         Contact(**contact)
+
+
+def test_confirmed_booking_marks_the_quote_enquiry_won_for_staff(rate_book: RateBook) -> None:
+    service, store, _, quote_id = _setup(rate_book)
+    result = _checkout(service, quote_id, "test-approve", _key())
+    enquiry_id = asyncio.run(store.quote_enquiry_id(quote_id))
+    assert enquiry_id is not None
+    enquiry = store.enquiries[enquiry_id]
+    assert enquiry.status == "won"
+    assert result.booking_ref in enquiry.notes[-1].body
+    assert "traveller@example.org" not in enquiry.notes[-1].body  # no contact details in notes
+
+
+def test_declined_payment_leaves_the_enquiry_open(rate_book: RateBook) -> None:
+    service, store, _, quote_id = _setup(rate_book)
+    _checkout(service, quote_id, "test-decline", _key())
+    enquiry_id = asyncio.run(store.quote_enquiry_id(quote_id))
+    assert enquiry_id is not None
+    assert store.enquiries[enquiry_id].status == "new"

@@ -1,11 +1,4 @@
-import path from "node:path";
-
-import { loadEnvConfig } from "@next/env";
 import type { NextConfig } from "next";
-
-// Local dev shares the repo-root .env with the API (MIRA_INTERNAL_TOKEN, MIRA_SESSION_SECRET).
-// In containers that file is not in the build context; compose sets the variables instead.
-loadEnvConfig(path.resolve(process.cwd(), ".."), process.env.NODE_ENV !== "production");
 
 // No conversation telemetry leaves our stack.
 process.env.COPILOTKIT_TELEMETRY_DISABLED = "true";

@@ -1,4 +1,11 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+
 import { defineConfig, devices } from "@playwright/test";
+
+// The staff journey signs in with the generated test passwords from the repo-root .env.
+const rootEnv = path.resolve(__dirname, "..", ".env");
+if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 export default defineConfig({
   testDir: "./e2e",
