@@ -18,6 +18,8 @@ from app.agent.graph import build_graph
 from app.agent.runtime import configure_visitors
 from app.api.middleware import TrustedCallerMiddleware
 from app.api.routes_staff import router as staff_router
+from app.api.routes_studio import router as studio_router
+from app.api.routes_studio import studio_error_handler
 from app.api.routes_traveller import router as traveller_router
 from app.booking.checkout import CheckoutRepo, CheckoutService, InMemoryCheckoutRepo, PgCheckoutRepo
 from app.booking.pg_store import PgQuoteStore, apply_schema
@@ -35,6 +37,8 @@ from app.observability.tracing import (
 from app.pricing.overrides import load_overrides
 from app.rates.loader import load_rate_book
 from app.security.staff import LoginRateLimiter, StaffDirectory, make_user
+from app.studio.repo import InMemoryStudioRepo, StudioRepo
+from app.studio.service import StudioError, StudioService
 from app.visitors.store import InMemoryVisitorStore, PgVisitorStore, VisitorStore
 
 logger = logging.getLogger("mira")
@@ -103,6 +107,14 @@ def build_deps(
     )
 
 
+def _studio_repo(pool: Any | None) -> StudioRepo:
+    if pool is None:
+        return InMemoryStudioRepo()
+    from app.studio.pg_repo import PgStudioRepo
+
+    return PgStudioRepo(pool)
+
+
 def _staff_directory(settings: Settings) -> StaffDirectory:
     users = []
     if settings.agent_password is not None:
@@ -141,6 +153,12 @@ def create_app(
     checkout_repo: CheckoutRepo = (
         PgCheckoutRepo(pool) if pool is not None else InMemoryCheckoutRepo()
     )
+    studio = StudioService(
+        catalogue=catalogue,
+        content_root=settings.content_root,
+        rate_book=deps.rate_book,
+        repo=_studio_repo(pool),
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -153,6 +171,7 @@ def create_app(
             await apply_schema(pool)
             graph.checkpointer = saver  # attached before the first request is served
             logger.info("PostgreSQL checkpointer ready")
+            await studio.rebuild()  # serve the approved studio revisions, not just the files
         try:
             yield
         finally:
@@ -175,6 +194,9 @@ def create_app(
     )
     app.include_router(traveller_router)
     app.include_router(staff_router)
+    app.state.studio = studio
+    app.include_router(studio_router)
+    app.add_exception_handler(StudioError, studio_error_handler)
     token = settings.internal_token.get_secret_value() if settings.internal_token else None
     if token is None:
         logger.warning("MIRA_INTERNAL_TOKEN not set: API trusts any local caller (dev only)")

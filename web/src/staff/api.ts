@@ -52,10 +52,15 @@ export type StaffQuote = z.infer<typeof StaffQuote>;
 const Detail = z.object({ enquiry: Enquiry, quote: StaffQuote.nullable() });
 export type EnquiryDetail = z.infer<typeof Detail>;
 
+const Finding = z.object({ code: z.string(), severity: z.enum(["block", "warn"]), message: z.string() });
+export type Finding = z.infer<typeof Finding>;
+const ErrorBody = z.object({ detail: z.string().max(500), findings: z.array(Finding).optional() });
+
 export class StaffApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly findings: Finding[] = [],
   ) {
     super(message);
   }
@@ -64,16 +69,23 @@ export class StaffApiError extends Error {
 const FRIENDLY: Record<number, string> = {
   401: "Please sign in.",
   403: "You don't have permission to do that.",
-  404: "That enquiry no longer exists.",
+  409: "Someone else changed this. Reload and try again.",
+  422: "Check the details and try again.",
+  404: "That item no longer exists.",
   429: "Too many sign-in attempts. Try again in a minute.",
   503: "The staff service is not reachable right now.",
 };
 
-async function call<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
+export async function call<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  body?: unknown,
+  method?: "POST" | "PUT",
+): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api/staff/${path}`, {
-      method: body === undefined ? "GET" : "POST",
+      method: body === undefined ? "GET" : (method ?? "POST"),
       credentials: "same-origin",
       cache: "no-store",
       headers: body === undefined ? {} : { "content-type": "application/json", "x-mira-csrf": "1" },
@@ -81,6 +93,11 @@ async function call<T>(path: string, schema: z.ZodType<T>, body?: unknown): Prom
     });
   } catch {
     throw new StaffApiError(FRIENDLY[503], 503);
+  }
+  if (response.status === 403 || response.status === 409 || response.status === 422) {
+    // Workflow messages from the API are written for staff; show them as they are.
+    const parsed = ErrorBody.safeParse(await response.json().catch(() => null));
+    if (parsed.success) throw new StaffApiError(parsed.data.detail, response.status, parsed.data.findings ?? []);
   }
   if (!response.ok) {
     const fallback = response.status === 401 && path === "login" ? "Wrong username or password." : undefined;

@@ -57,3 +57,10 @@ def test_malformed_yaml_override(tmp_path: Path) -> None:
     path.write_text("day_tour_margin: [unclosed\n", encoding="utf-8")
     with pytest.raises(OverridesError, match="cannot read"):
         load_overrides(path, env="demo")
+
+
+def test_blank_database_url_means_in_process_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import Settings
+
+    monkeypatch.setenv("MIRA_DATABASE_URL", "  ")
+    assert Settings(_env_file=None).database_url is None  # type: ignore[call-arg]

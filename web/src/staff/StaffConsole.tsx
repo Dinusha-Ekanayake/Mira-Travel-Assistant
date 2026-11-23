@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { EnquiryDetail } from "./EnquiryDetail";
 import { LoginForm } from "./LoginForm";
+import { ContentStudio } from "./studio/ContentStudio";
 import {
   STATUSES,
   StaffApiError,
@@ -16,9 +17,11 @@ import {
 } from "./api";
 
 type Session = { state: "checking" } | { state: "signed-out" } | { state: "signed-in"; me: StaffMe };
+type Tab = "enquiries" | "studio";
 
 export function StaffConsole() {
   const [session, setSession] = useState<Session>({ state: "checking" });
+  const [tab, setTab] = useState<Tab>("enquiries");
   const [filter, setFilter] = useState<EnquiryStatus | "">("");
   const [items, setItems] = useState<Enquiry[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -53,8 +56,8 @@ export function StaffConsole() {
   useEffect(() => {
     // Synchronises with the staff API whenever the session, filter or selection changes.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (session.state === "signed-in") void load();
-  }, [session.state, load]);
+    if (session.state === "signed-in" && tab === "enquiries") void load();
+  }, [session.state, tab, load]);
 
   if (session.state === "checking") return <p role="status" className="py-8 text-sm text-muted">Loading…</p>;
   if (session.state === "signed-out") {
@@ -69,8 +72,35 @@ export function StaffConsole() {
     setSelected(null);
   }
 
+  const tabs = (
+    <div role="tablist" aria-label="Staff tools" className="flex gap-4 border-b border-line">
+      {(["enquiries", "studio"] as const).map((t) => (
+        <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+          className="-mb-px border-b-2 border-transparent px-1 py-2 text-sm font-semibold aria-selected:border-brand">
+          {t === "enquiries" ? "Enquiries" : "Content studio"}
+        </button>
+      ))}
+      <span className="ml-auto self-center text-sm text-muted">
+        {session.me.username} ({session.me.role})
+      </span>
+      <button type="button" className="mira-link inline-flex items-center gap-1" onClick={() => void signOut()}>
+        <LogOut size={14} aria-hidden="true" /> Sign out
+      </button>
+    </div>
+  );
+
+  if (tab === "studio") {
+    return (
+      <div className="flex flex-col gap-4 py-4">
+        {tabs}
+        <ContentStudio me={session.me} onSignedOut={() => setSession({ state: "signed-out" })} />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4 py-4">
+      {tabs}
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-sm">
           Status
@@ -81,12 +111,6 @@ export function StaffConsole() {
         </label>
         <button type="button" className="mira-link inline-flex items-center gap-1" onClick={() => void load()}>
           <RefreshCw size={14} aria-hidden="true" /> Refresh
-        </button>
-        <span className="ml-auto text-sm text-muted">
-          {session.me.username} ({session.me.role})
-        </span>
-        <button type="button" className="mira-link inline-flex items-center gap-1" onClick={() => void signOut()}>
-          <LogOut size={14} aria-hidden="true" /> Sign out
         </button>
       </div>
       {error ? <p role="alert" className="mira-error">{error}</p> : null}

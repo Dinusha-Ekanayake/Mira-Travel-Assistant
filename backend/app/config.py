@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("MIRA_DATABASE_URL")
     )
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        """``MIRA_DATABASE_URL=`` means no database, not a database at an empty address."""
+        return None if isinstance(value, str) and not value.strip() else value
 
     # Tracing (self-hosted Langfuse). Without keys, tracing is a no-op.
     tracing_enabled: bool = Field(default=True, validation_alias=AliasChoices("MIRA_TRACING"))

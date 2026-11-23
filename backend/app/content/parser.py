@@ -57,13 +57,16 @@ def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
 
 
-def _split_front_matter(raw: str, path: Path) -> tuple[dict[str, Any], str]:
+def _split_front_matter(raw: str, name: str) -> tuple[dict[str, Any], str]:
     match = _FRONT_MATTER.match(raw.replace("\r\n", "\n"))
     if not match:
-        raise ContentParseError(f"{path.name}: missing front matter")
-    meta = yaml.safe_load(match.group(1))
+        raise ContentParseError(f"{name}: missing front matter")
+    try:
+        meta = yaml.safe_load(match.group(1))
+    except yaml.YAMLError as exc:
+        raise ContentParseError(f"{name}: front matter is not valid YAML") from exc
     if not isinstance(meta, dict):
-        raise ContentParseError(f"{path.name}: front matter is not a mapping")
+        raise ContentParseError(f"{name}: front matter is not a mapping")
     return meta, match.group(2)
 
 
@@ -157,11 +160,25 @@ def _as_date(value: Any) -> date:
 
 
 def parse_document(path: Path, root: Path, issues: _Issues) -> Document:
-    meta, body = _split_front_matter(path.read_text(encoding="utf-8"), path)
+    return parse_text(path.read_text(encoding="utf-8"), path.relative_to(root).as_posix(), issues)
+
+
+def parse_text(
+    raw: str, source_path: str, issues: _Issues, *, status_override: str | None = None
+) -> Document:
+    """Parse one document. ``status_override`` is set by the content studio, whose
+    approval workflow (not the author's front matter) decides what is published."""
+    name = source_path.rsplit("/", 1)[-1]
+    meta, body = _split_front_matter(raw, name)
     missing = [k for k in ("id", "type", "title", "status", "last_updated") if k not in meta]
     if missing:
-        raise ContentParseError(f"{path.name}: front matter missing {missing}")
-    doc_id, doc_type = str(meta["id"]), DocType(str(meta["type"]))
+        raise ContentParseError(f"{name}: front matter missing {missing}")
+    try:
+        doc_id, doc_type = str(meta["id"]), DocType(str(meta["type"]))
+    except ValueError as exc:
+        raise ContentParseError(f"{name}: unknown document type {meta['type']!r}") from exc
+    if status_override is not None:
+        meta = {**meta, "status": status_override}
     for key, code in STRIPPED_FRONT_MATTER.items():
         if key in meta:
             issues.add(code, doc_id, f"{key} ({meta[key]!r}) is not a workbook price; not shown")
@@ -174,13 +191,29 @@ def parse_document(path: Path, root: Path, issues: _Issues) -> Document:
         exclusion = EXPIRED_OFFERS[doc_id]
         issues.add(ContentIssueCode.EXPIRED_OFFER_EXCLUDED, doc_id, exclusion)
     body = _clean_body(body, doc_id, doc_type, issues)
+    try:
+        return _build_document(meta, body, doc_id, doc_type, status, source_path, exclusion, issues)
+    except (ValueError, TypeError) as exc:  # bad date, list or field type in front matter
+        raise ContentParseError(f"{name}: invalid front matter ({exc.__class__.__name__})") from exc
+
+
+def _build_document(
+    meta: dict[str, Any],
+    body: str,
+    doc_id: str,
+    doc_type: DocType,
+    status: str,
+    source_path: str,
+    exclusion: str | None,
+    issues: _Issues,
+) -> Document:
     return Document(
         doc_id=doc_id,
         type=doc_type,
         title=str(meta["title"]),
         status=status,
         last_updated=_as_date(meta["last_updated"]),
-        source_path=path.relative_to(root).as_posix(),
+        source_path=source_path,
         category=meta.get("category"),
         duration=meta.get("duration"),
         start=meta.get("start"),

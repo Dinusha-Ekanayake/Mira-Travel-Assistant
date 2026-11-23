@@ -52,3 +52,16 @@ Record the infant-cap interpretation in the README’s known judgments. For the 
 | Traveller prices in USD, internal costs in LKR | Mira sells to international travellers, and the brief's expected quotes are in USD (S02 $315). Sri Lankan inbound operators commonly price packages for foreign guests in USD. Every supplier rate, cost line and the gross-profit basis stays in LKR, converted at the workbook's fixed quoting FX rate. |
 | No LKR equivalent shown to travellers | The workbook rate is the company's costing rate, not a market rate. Showing "about LKR …" beside a USD price would look like a currency offer the company has not made. |
 | Sri Lanka time and formats for staff | The booking clock runs in Asia/Colombo. The staff console shows times as SLT and costs as "LKR 9,000". The booking form suggests a +94 number but accepts international ones, since most travellers are abroad. Pages declare Sri Lankan English (`en-LK`). |
+
+## Content studio (R8, 23 Nov 2026)
+
+| Decision | Rationale |
+|---|---|
+| Workflow: draft → checks → in review → published, or rejected | "In review" is the approval pause the plan asks for. Drafts and revisions under review are never indexed, so Mira cannot cite them. |
+| Separation of duties: an approver cannot publish their own revision | This is standard four-eyes control for customer-facing claims. The seeded agent drafts and the approver publishes. A second approver account is needed to publish an approver's own draft. |
+| Checks are deterministic code and block before submission and again at publish | Embedded selling amounts, offers, absolute claims ("guaranteed", "all year round"), hidden comments, text addressed to the assistant, contradictions of published facts, and tour copy restating P02/P03 terms are blocked. Re-checking at publish catches changes to the live catalogue since submission. A model is never asked whether content is safe. |
+| Missing rates are a warning, not a block | Staff may publish a page before its costing exists. Approval never adds rates: Mira still answers price requests for that tour with a specialist hand-off (`TOUR_NOT_RATED`). |
+| Front matter `status` is ignored for studio revisions | The approval record, not the author's text, decides what is live. Curation rules still apply, so the expired T14 offer stays hidden even after approval (reported as a warning). |
+| Publish swaps one immutable catalogue snapshot | The live revision changes in one transaction (with a partial unique index for "one live revision per page"). The search index is rebuilt completely, then swapped with a single assignment. Readers see the old or the new catalogue, never a mix. |
+| Rollback publishes a copy; restoring removes the overlay | History is never rewritten. Rolling back to v1 creates v3 with `restored_from`, re-checked against today's rules. "Restore the original file" supersedes the studio version, and the shipped Markdown is served again. |
+| Shipped dataset files are never written | Studio revisions live in `content_revisions` and overlay the files at startup. This keeps the supplied dataset byte-identical. |

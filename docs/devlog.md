@@ -308,3 +308,39 @@ AI-tools section.
 - **New tests:** `test_ui_catalog.py` (every component builds; six bad payloads are
   rejected), `test_evals.py` (checks and κ) and the usage meter. Totals: 265 passed,
   1 skipped.
+
+## 2026-11-23: Content studio (R8)
+
+- **What:** a versioned content studio for staff, at `/staff` → "Content studio".
+  - **Backend:** `app/studio/` holds the models, checks, repository (in-memory and
+    PostgreSQL) and service. Routes are in `app/api/routes_studio.py`.
+  - **Frontend:** `web/src/staff/studio/` holds the editor, check results, diff,
+    preview, review panel, version history with rollback, and the audit trail.
+- **Workflow:**
+  - Any staff member can draft and preview.
+  - A draft with blocking findings cannot be sent for approval.
+  - Only an approver can publish, send back or roll back, and never their own revision.
+  - Publishing re-checks the revision, makes it live in one transaction and rebuilds the
+    search index atomically. The agent graph, staff tools and (later) MCP share the one
+    catalogue object, so they all see the new version at once.
+- **Approval adds no rates:** a published new tour without a costing row is searchable,
+  but a quote request for it returns `TOUR_NOT_RATED` and goes to a specialist. The
+  test proves this with the pricing engine.
+- **Refactors:**
+  - `parse_document` now delegates to `parse_text`, so studio Markdown is parsed by the
+    same curation rules as the shipped files.
+  - `Catalogue` holds one immutable snapshot with a `replace()` swap.
+- **Bug fixed:** `MIRA_DATABASE_URL=` (blank) was read as a database URL, so the API hung
+  for 30 s trying to connect, then exited. Blank now means "no database"; a test covers it.
+- **Tests:**
+  - `tests/unit/test_studio.py`: 23 tests, covering all seven STUDIO-* cases.
+  - `tests/integration/test_studio_api.py`: sessions, CSRF, roles, the review pause,
+    reindexing and HTTP rollback.
+  - `tests/integration/test_pg_studio.py`: the PostgreSQL repository. It needs
+    `MIRA_TEST_DATABASE_URL`; Docker was not running here, so it was skipped.
+  - `web/e2e/content-studio.spec.ts`: in Chrome, the agent drafts, an embedded price is
+    blocked, the agent fixes it and submits, the approver publishes, and the page is live.
+- **Results:**
+  - Eval R8: 7/7 cases pass (they were "planned" before).
+  - Backend: 293 passed, 1 skipped. Playwright studio: 3/3 passed.
+  - Lint and types are clean on both sides.
