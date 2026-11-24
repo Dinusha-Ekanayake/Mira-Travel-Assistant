@@ -65,7 +65,7 @@ npx @modelcontextprotocol/inspector uv --directory backend run python -m app.mir
 
 ```bash
 cd backend
-uv run ruff check . && uv run mypy app && uv run pytest -q     # 313 passed, 2 need a database
+uv run ruff check . && uv run mypy app && uv run pytest -q     # 348 passed, 2 need a database
 uv run python -m app.evals run                                  # the full suite, 3 runs per chat case
 uv run python -m app.evals run --no-judge --runs 1              # quick, cheaper
 cd ../web && npx tsc --noEmit && npx eslint . && npx playwright test   # needs both servers running
@@ -126,6 +126,8 @@ flowchart LR
   outbound email. Enquiries and bookings come back to staff through the console.
 - **MCP:** the server runs over stdio for local clients only. A network transport would
   need client authentication first.
+  Its `confirm` flag is set by the client's model, so it is a safeguard, not proof of
+  consent; writes are rate-limited per client.
 
 ## AI tools and external code
 
