@@ -83,13 +83,15 @@
   transition: background-color var(--cc-motion) ease, transform var(--cc-motion) ease;
 }
 
+/* Brand orange darkened for white text: #F26B1D is only 3.05:1 with white (WCAG AA
+   needs 4.5:1). Mixed 74% with --cc-black (#111) it is #B8551A, 4.88:1; hover 5.6:1. */
 .mira-primary {
   border: 0;
-  background: var(--cc-orange);
+  background: color-mix(in srgb, var(--cc-orange) 74%, var(--cc-black));
   color: var(--cc-white);
 }
 
-.mira-primary:hover { background: color-mix(in srgb, var(--cc-orange) 88%, var(--cc-black)); }
+.mira-primary:hover { background: color-mix(in srgb, var(--cc-orange) 66%, var(--cc-black)); }
 
 .mira-secondary {
   border: 1px solid var(--cc-border);

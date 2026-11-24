@@ -71,6 +71,7 @@ services:
       MIRA_API_URL: http://api:8123
       MIRA_INTERNAL_TOKEN: ${MIRA_INTERNAL_TOKEN:?run scripts/bootstrap_env.py}
       MIRA_SESSION_SECRET: ${MIRA_SESSION_SECRET:?run scripts/bootstrap_env.py}
+      COPILOTKIT_TELEMETRY_DISABLED: "true" # no third-party usage telemetry
     ports:
       - 127.0.0.1:3100:3100
     depends_on:

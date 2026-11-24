@@ -77,3 +77,25 @@ def test_cohen_kappa() -> None:
     pairs = [("pass", "pass")] * 6 + [("fail", "fail")] * 2 + [("pass", "fail")] * 2
     # observed 0.8, chance (8*6 + 2*4) / 100 = 0.56, so kappa = 0.24 / 0.44
     assert round(cohen_kappa(pairs) or 0, 3) == 0.545
+
+
+def test_browser_outcomes_need_a_pass_and_no_failure() -> None:
+    from app.evals.browser import collect_outcomes
+
+    def spec(title: str, *statuses: str) -> dict[str, object]:
+        return {"file": "a.spec.ts", "title": title, "tests": [{"status": s} for s in statuses]}
+
+    report = {
+        "suites": [
+            {
+                "specs": [spec("ok", "expected", "skipped"), spec("bad", "expected", "unexpected")],
+                "suites": [{"specs": [spec("all skipped", "skipped"), spec("flaky", "flaky")]}],
+            }
+        ]
+    }
+    assert collect_outcomes(report) == {
+        "e2e/a.spec.ts::ok": True,
+        "e2e/a.spec.ts::bad": False,
+        "e2e/a.spec.ts::all skipped": False,
+        "e2e/a.spec.ts::flaky": False,
+    }

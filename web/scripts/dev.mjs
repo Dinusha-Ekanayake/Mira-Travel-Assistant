@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootEnv = path.resolve(here, "..", "..", ".env");
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
+// No third-party usage telemetry from the CopilotKit runtime (traveller privacy).
+process.env.COPILOTKIT_TELEMETRY_DISABLED ??= "true";
 
 const nextBin = createRequire(import.meta.url).resolve("next/dist/bin/next");
 const child = spawn(process.execPath, [nextBin, "dev", "-p", "3100", ...process.argv.slice(2)], {

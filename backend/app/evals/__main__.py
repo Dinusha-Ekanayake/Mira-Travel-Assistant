@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from app.config import REPO_ROOT
+from app.evals.browser import run_browser_cases
 from app.evals.calibration import calibrate, export_label_sheet
 from app.evals.cases import load_cases
 from app.evals.report import build_report, write_report
@@ -36,13 +37,18 @@ def _run(args: argparse.Namespace) -> int:
     active = [c for c in cases if c.status == "active"]
     chat = [c for c in active if c.mode == "chat"]
     tests = [c for c in active if c.mode == "pytest"]
+    browser = [c for c in active if c.mode == "playwright"]
     if chat and not settings.openrouter_api_key and not settings.anthropic_api_key:
         print("No model credentials: set OPENROUTER_API_KEY in .env", file=sys.stderr)
         return 2
-    print(f"{len(chat)} chat cases x {args.runs} runs, {len(tests)} pytest cases")
+    print(
+        f"{len(chat)} chat cases x {args.runs} runs, {len(tests)} pytest cases, "
+        f"{len(browser)} browser cases"
+    )
     print(f"{len(planned)} cases planned but not yet runnable")
     results = run_chat_cases(chat, runs=args.runs, settings=settings, use_judge=not args.no_judge)
     results += run_pytest_cases(tests)
+    results += run_browser_cases(browser)
     report = build_report(results, settings, runs=args.runs, judge_used=not args.no_judge)
     json_path, md_path = write_report(report, planned, REPO_ROOT / "reports")
     totals = report["totals"]

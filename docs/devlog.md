@@ -428,3 +428,43 @@ AI-tools section.
 - **Results:**
   - RETURN-STALE-QUOTE passes. 5 eval cases remain planned.
   - Backend: 312 passed, 2 skipped.
+
+## 2026-11-24: Resilience, accessibility and privacy (UI-DROPPED-STREAM, UI-MOBILE-KEYBOARD)
+
+- **Dropped stream:**
+  - The chat had no handling for a failed or cut-off agent stream, and there was no
+    render error boundary.
+  - Added `onError` on `CopilotChat`. It shows a plain notice ("Nothing has been booked
+    or charged … send your message again") that can be dismissed. The raw error never
+    reaches the page.
+  - Added `app/error.tsx`, using the stable `retry` prop documented for this Next.js
+    version in `node_modules/next/dist/docs`.
+  - `web/e2e/resilience.spec.ts` intercepts the run request in the browser, so no model
+    is needed. It covers a connection reset and a stream that starts and then errors.
+- **Accessibility:**
+  - `web/e2e/accessibility.spec.ts` runs an axe WCAG 2.2 AA scan of the traveller and
+    staff pages, checks keyboard-only use (Tab order, visible focus, Space toggles
+    consent, typing in the message box), and checks for sideways scrolling at phone width.
+  - `@axe-core/playwright` is pinned to 4.14.0. The newest release was a day old, so I
+    took one published five weeks ago.
+  - **Real finding:** the primary button was white on brand orange #F26B1D, a contrast of
+    3.05:1 (AA needs 4.5:1). It is now the brand orange mixed 74% with the brand black,
+    #B8541A, at 4.86:1 (hover 5.7:1). This affects the booking form, staff sign-in and
+    the studio.
+  - The CopilotKit dev inspector and the Next.js dev overlay fail axe themselves. Both
+    are development-only, so the scan excludes them. An axe gotcha: `exclude([...])`
+    with an array means a shadow-DOM path, so each selector needs its own `exclude()`.
+- **Privacy:**
+  - The CopilotKit runtime sends usage telemetry unless `COPILOTKIT_TELEMETRY_DISABLED`
+    is set. It is now set in the dev launcher, Compose and `.env.example`.
+  - The cdn.copilotkit.ai requests seen in development come from the dev-only
+    inspector, which is off in production and on remote hosts.
+- **Eval harness:**
+  - New `playwright` case mode (`app/evals/browser.py`). A case passes when every listed
+    test passed in some project and failed in none.
+  - If the web app isn't running, the case counts as an infrastructure error, not a
+    Mira failure.
+- **Results:**
+  - UI-DROPPED-STREAM and UI-MOBILE-KEYBOARD pass through the harness.
+  - Planned cases left: ROUTE-SIMPLE, ROUTE-COMPLEX and JEV-AMBIGUOUS-MATCH. All three
+    need model credit.

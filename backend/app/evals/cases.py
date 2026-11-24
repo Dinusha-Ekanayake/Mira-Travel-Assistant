@@ -92,11 +92,12 @@ class Case(BaseModel):
     category: str
     requirement: Requirement
     bucket: Bucket
-    mode: Literal["chat", "pytest"] = "chat"
+    mode: Literal["chat", "pytest", "playwright"] = "chat"
     turns: list[Turn] = Field(default_factory=list)
     expected: Expected | None = None
     checks: Checks = Field(default_factory=Checks)
     pytest: list[str] = Field(default_factory=list)
+    playwright: list[str] = Field(default_factory=list)  # "e2e/<file>.spec.ts::<title>"
     status: Literal["active", "planned"] = "active"
     note: str | None = None
 
@@ -106,6 +107,8 @@ class Case(BaseModel):
             raise ValueError(f"{self.id}: a chat case needs turns and expected")
         if self.mode == "pytest" and not self.pytest and self.status == "active":
             raise ValueError(f"{self.id}: an active pytest case needs test node ids")
+        if self.mode == "playwright" and not self.playwright and self.status == "active":
+            raise ValueError(f"{self.id}: an active playwright case needs test titles")
         return self
 
     @property
