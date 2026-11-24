@@ -54,7 +54,7 @@ class InMemoryVisitorStore:
         self.profiles[owner] = VisitorProfile(
             owner,
             dict(trip),
-            last_quote_id or (current.last_quote_id if current else None),
+            last_quote_id,  # exactly the conversation's: None forgets a stale quote
             current.consent_browsing if current else False,
             current.browsing if current else (),
         )
@@ -119,7 +119,7 @@ class PgVisitorStore:
                 INSERT INTO visitors (visitor_ref, trip, last_quote_id) VALUES (%s, %s, %s)
                 ON CONFLICT (visitor_ref) DO UPDATE SET
                     trip = EXCLUDED.trip,
-                    last_quote_id = COALESCE(EXCLUDED.last_quote_id, visitors.last_quote_id),
+                    last_quote_id = EXCLUDED.last_quote_id,
                     updated_at = now()
                 """,
                 (owner, Jsonb(trip), last_quote_id),

@@ -400,3 +400,31 @@ AI-tools section.
 - **Results:** backend 307 passed, 2 skipped.
 - **Still planned (6 cases):** UI-MOBILE-KEYBOARD, RETURN-STALE-QUOTE,
   UI-DROPPED-STREAM, ROUTE-SIMPLE, ROUTE-COMPLEX, JEV-AMBIGUOUS-MATCH.
+
+## 2026-11-24: Stale quotes for returning visitors (RETURN-STALE-QUOTE)
+
+- **Test setup:** two app instances share one quote store and one visitor store, the way
+  two deployments share PostgreSQL. The second instance runs on a later booking date.
+- **Bugs found and fixed:**
+  1. **No record behind the promise.** When a saved quote could not be repriced, Mira
+     said "a specialist will check it" but saved no enquiry, so no one was told. It now
+     saves a flagged `no_price` enquiry linked to the old quote and shows a hand-off
+     notice with the reference.
+  2. **Passed dates were sent to a specialist.** A trip date that had passed got the same
+     hand-off message. Mira now says the date has passed, clears it (keeping the tour and
+     party) and asks when to travel instead.
+  3. **A stale quote was never forgotten.** `VisitorStore.save` treated
+     `last_quote_id=None` as "keep the old one", so the dead quote was re-checked on
+     every visit. With bug 1 fixed, that would also have opened a duplicate staff
+     enquiry each time. The store (in-memory and PostgreSQL) now saves the
+     conversation's value exactly. This is safe because intake copies the profile into
+     each new conversation first.
+- **Tests:** `tests/integration/test_returning_stale.py` has 5 tests covering:
+  - an unchanged quote still standing a month later,
+  - changed rates giving a new, labelled quote ($295 under the 25% override),
+  - a passed date asking for a new date,
+  - an unconfirmable quote handed to staff with a record,
+  - the stale quote being forgotten afterwards.
+- **Results:**
+  - RETURN-STALE-QUOTE passes. 5 eval cases remain planned.
+  - Backend: 312 passed, 2 skipped.

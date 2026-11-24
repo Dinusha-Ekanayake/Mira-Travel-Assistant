@@ -7,14 +7,17 @@ from typing import Any
 from langchain_core.messages import AnyMessage
 from langchain_core.runnables import RunnableConfig
 
+from app.agent.dates import describe_date
 from app.agent.deps import GraphDeps
 from app.agent.nodes.common import get_trip, say, show, thread_ref
 from app.agent.nodes.pricing_node import price_card
 from app.agent.state import MiraState
-from app.agent.trip import next_missing
+from app.agent.trip import TripDetails, next_missing
+from app.booking.store import SavedQuote, enquiry_from_no_price
 from app.observability.tracing import get_tracing
 from app.pricing.engine import price_tour
-from app.pricing.models import StaffQuote
+from app.pricing.models import NoPrice, NoPriceReason, StaffQuote
+from app.ui.catalog import HandoffNotice
 
 
 def make_welcome(deps: GraphDeps) -> Any:
@@ -89,16 +92,64 @@ def make_welcome(deps: GraphDeps) -> Any:
                 config,
             )
             return {"messages": messages, "last_quote_id": updated.quote_id, "last_question": None}
-        messages.append(
-            await say(
-                "Welcome back. I can't confirm your last quote at today's rates, so a specialist "
-                "will check it and get back to you.",
-                config,
-            )
-        )
-        return {"messages": messages, "last_question": None}
+        return await _stale(deps, saved, fresh, trip, owner, config)
 
     return welcome
+
+
+async def _stale(
+    deps: GraphDeps,
+    saved: SavedQuote,
+    fresh: NoPrice,
+    trip: TripDetails,
+    owner: str,
+    config: RunnableConfig,
+) -> dict[str, Any]:
+    """The saved quote can no longer be given. Never show its old price again."""
+    if not fresh.staff_flag:
+        # Something the traveller can change, usually a trip date that has now passed.
+        when = describe_date(saved.quote.request.start_date)
+        lead = (
+            f"Welcome back. Your last quote was for a trip starting {when}, which has passed."
+            if fresh.reason is NoPriceReason.START_DATE_NOT_IN_FUTURE
+            else f"Welcome back. {fresh.traveller_view().message}"
+        )
+        question = "When would you like to travel instead?"
+        cleared = trip.model_copy(update={"start_date": None, "date_candidates": ()})
+        return {
+            "messages": [await say(f"{lead} {question}", config)],
+            "trip": cleared.model_dump(mode="json"),
+            "last_quote_id": None,
+            "last_question": question,
+        }
+    with get_tracing().span(
+        "save_enquiry", kind="tool", input={"reason": fresh.reason.value}
+    ) as span:
+        enquiry = await deps.store.save_enquiry(
+            thread_ref=owner,
+            kind="no_price",
+            reason=fresh.reason.value,
+            staff_flag=True,
+            summary={**enquiry_from_no_price(fresh), "revalidating": saved.quote_id},
+            trace_id=get_tracing().current_trace_id(),
+            quote_id=saved.quote_id,
+        )
+        span.update(output={"enquiry_id": enquiry.enquiry_id, "staff_flag": True})
+    messages: list[AnyMessage] = [
+        await say(
+            "Welcome back. I can't confirm your last quote at today's rates, so a specialist "
+            "will check it and get back to you.",
+            config,
+        )
+    ]
+    notice = HandoffNotice(
+        id="root",
+        title="A specialist will confirm your price",
+        body="We've kept your trip details. One of our team will check today's rates.",
+        reference=enquiry.enquiry_id,
+    )
+    messages += await show(f"handoff-{enquiry.enquiry_id.lower()}", notice, config)
+    return {"messages": messages, "last_quote_id": None, "last_question": None}
 
 
 def make_remember(deps: GraphDeps) -> Any:
