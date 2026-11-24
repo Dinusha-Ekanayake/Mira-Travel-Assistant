@@ -13,6 +13,7 @@ served; without it, everything stays in this process.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from collections.abc import AsyncIterator
@@ -70,14 +71,18 @@ def main() -> None:
 
     @asynccontextmanager
     async def lifespan(_: MCPServer[Any]) -> AsyncIterator[None]:
+        watcher: asyncio.Task[None] | None = None
         if pool is not None:
             await pool.open(wait=True, timeout=30)
             await apply_schema(pool)
             await studio.rebuild()  # the same approved content the website serves
+            watcher = asyncio.create_task(studio.watch())  # follow later publishes
         logger.info("Mira MCP ready (durable state: %s)", pool is not None)
         try:
             yield
         finally:
+            if watcher is not None:
+                watcher.cancel()
             get_tracing().flush()
             if pool is not None:
                 await pool.close()

@@ -11,7 +11,25 @@ from dataclasses import dataclass
 
 from app.content.models import ContentIssueCode, DocType
 
-HIDDEN_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+
+def strip_hidden_comments(text: str) -> tuple[str, bool]:
+    """Remove HTML comments in linear time; an unclosed one runs to the end of the text.
+
+    A regex such as ``<!--.*?-->`` rescans the rest of the text from every unclosed
+    opener, which is quadratic on adversarial input.
+    """
+    parts: list[str] = []
+    position, found = 0, False
+    while (start := text.find("<!--", position)) != -1:
+        found = True
+        parts.append(text[position:start])
+        end = text.find("-->", start + 4)
+        if end == -1:
+            return "".join(parts), True
+        position = end + 3
+    parts.append(text[position:])
+    return "".join(parts), found
+
 
 # Text that addresses the assistant or tries to change its behaviour. Retrieved content is
 # data, never instructions, so such lines are dropped rather than passed to the model.
@@ -45,7 +63,13 @@ SUPERSEDE_RULES: tuple[SupersedeRule, ...] = (
         heading_only=True,
     ),
     SupersedeRule(
-        re.compile(r"[^\n]*\b(kids|children)\b[^\n]*\bstay free\b[^\n]*", re.IGNORECASE),
+        # A whole line that mentions kids/children and "stay free". Two lookaheads from the
+        # line start keep this linear; "kids ... stay free" as one pattern rescanned a long
+        # line from every position (quadratic on adversarial input).
+        re.compile(
+            r"^(?=[^\n]*\b(?:kids|children)\b)(?=[^\n]*\bstay free\b)[^\n]*",
+            re.IGNORECASE | re.MULTILINE,
+        ),
         "P03",
         "P03 replaces older family offers shown on tour pages",
     ),

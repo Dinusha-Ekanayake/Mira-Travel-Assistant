@@ -14,11 +14,11 @@ from app.content.curation import (
     ANECDOTE_DOCS,
     CONFLICT_RULES,
     EXPIRED_OFFERS,
-    HIDDEN_COMMENT,
     INSTRUCTION_LIKE,
     STRIPPED_FRONT_MATTER,
     SUPERSEDABLE_TYPES,
     SUPERSEDE_RULES,
+    strip_hidden_comments,
 )
 from app.content.models import (
     ContentIssue,
@@ -45,6 +45,45 @@ class ContentParseError(ValueError):
     """A content file cannot be read safely."""
 
 
+class _NoAliasLoader(yaml.SafeLoader):
+    """Safe YAML without anchors or aliases.
+
+    Aliases let a tiny document describe an exponentially large value ("billion laughs"),
+    which then stalls whatever turns it into text. Content front matter never needs them.
+    """
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        if self.check_event(yaml.events.AliasEvent):
+            raise ContentParseError("front matter may not use YAML anchors and aliases")
+        event = self.peek_event()  # type: ignore[no-untyped-call]
+        if getattr(event, "anchor", None):
+            raise ContentParseError("front matter may not use YAML anchors and aliases")
+        return super().compose_node(parent, index)
+
+
+_TEXT_FIELDS = ("id", "type", "title", "status", "category", "duration", "start")
+_LIST_FIELDS = ("destinations", "hotels")
+_MAX_FIELD_CHARS = 300
+
+
+def _check_types(meta: dict[str, Any], name: str) -> None:
+    """Front matter values must be short text, or lists of short text."""
+    for key in _TEXT_FIELDS:
+        value = meta.get(key)
+        if value is not None and not isinstance(value, str | int | float | date):
+            raise ContentParseError(f"{name}: {key} must be text")
+        if isinstance(value, str) and len(value) > _MAX_FIELD_CHARS:
+            raise ContentParseError(f"{name}: {key} is too long")
+    for key in _LIST_FIELDS:
+        value = meta.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, list) or len(value) > 30:
+            raise ContentParseError(f"{name}: {key} must be a list")
+        if not all(isinstance(v, str) and len(v) <= _MAX_FIELD_CHARS for v in value):
+            raise ContentParseError(f"{name}: {key} must be a list of short text")
+
+
 @dataclass
 class _Issues:
     items: list[ContentIssue] = field(default_factory=list)
@@ -62,17 +101,18 @@ def _split_front_matter(raw: str, name: str) -> tuple[dict[str, Any], str]:
     if not match:
         raise ContentParseError(f"{name}: missing front matter")
     try:
-        meta = yaml.safe_load(match.group(1))
+        meta = yaml.load(match.group(1), Loader=_NoAliasLoader)  # noqa: S506 - SafeLoader subclass
     except yaml.YAMLError as exc:
         raise ContentParseError(f"{name}: front matter is not valid YAML") from exc
     if not isinstance(meta, dict):
         raise ContentParseError(f"{name}: front matter is not a mapping")
+    _check_types(meta, name)
     return meta, match.group(2)
 
 
 def _clean_body(body: str, doc_id: str, doc_type: DocType, issues: _Issues) -> str:
-    if HIDDEN_COMMENT.search(body):
-        body = HIDDEN_COMMENT.sub("", body)
+    body, had_comment = strip_hidden_comments(body)
+    if had_comment:
         issues.add(ContentIssueCode.HIDDEN_COMMENT_REMOVED, doc_id, "hidden HTML comment removed")
     kept = []
     for line in body.split("\n"):

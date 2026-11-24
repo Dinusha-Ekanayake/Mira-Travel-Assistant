@@ -24,7 +24,7 @@ from pathlib import Path
 
 from app.content.catalogue import Catalogue, load_base_documents
 from app.content.models import ContentIssue, DocType, Document
-from app.content.parser import _Issues, parse_text
+from app.content.parser import ContentParseError, _Issues, parse_text
 from app.rates.models import RateBook
 from app.security.staff import StaffUser
 from app.studio.checks import CheckContext, check_revision
@@ -34,6 +34,7 @@ from app.studio.repo import StaleRevisionError, StudioRepo
 logger = logging.getLogger(__name__)
 
 MAX_DIFF_LINES = 400
+REFRESH_SECONDS = 30.0
 
 
 class StudioError(Exception):
@@ -81,6 +82,10 @@ class Preview:
     diff: tuple[str, ...]
 
 
+def _signature(live: list[Revision]) -> frozenset[str]:
+    return frozenset(r.revision_id for r in live)
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -108,6 +113,7 @@ class StudioService:
             d.doc_id: (content_root / d.source_path).read_text(encoding="utf-8") for d in base_docs
         }
         self._publish_lock = asyncio.Lock()
+        self._live_signature: frozenset[str] = frozenset()
 
     # Reading -------------------------------------------------------------------------
 
@@ -195,7 +201,7 @@ class StudioService:
         rev = await self._own_draft(actor, revision_id)
         report, _ = self._check(markdown, self._editing(rev.doc_id))
         updated = rev.model_copy(update={"markdown": markdown, "checks": report})
-        saved = await self._transition(updated, RevisionStatus.DRAFT)
+        saved = await self._transition(updated, RevisionStatus.DRAFT, rev.markdown)
         await self._audit(actor, "draft_updated", saved)
         return saved
 
@@ -205,7 +211,7 @@ class StudioService:
         if report.blocked:
             raise BlockedError("Fix the blocking findings before review.", report)
         moved = rev.model_copy(update={"status": RevisionStatus.IN_REVIEW, "checks": report})
-        saved = await self._transition(moved, RevisionStatus.DRAFT)
+        saved = await self._transition(moved, RevisionStatus.DRAFT, rev.markdown)
         await self._audit(actor, "submitted", saved)
         return saved
 
@@ -252,24 +258,26 @@ class StudioService:
                 "review_note": note,
             }
         )
-        saved = await self._transition(rejected, RevisionStatus.IN_REVIEW)
+        saved = await self._transition(rejected, RevisionStatus.IN_REVIEW, rev.markdown)
         await self._audit(actor, "rejected", saved)
         return saved
 
     async def rollback(
         self, actor: StaffUser, doc_id: str, to_revision_id: str | None
     ) -> Revision | None:
-        """Republish an earlier live revision, or restore the shipped file when None."""
+        """Republish an earlier live revision. With None, take the studio version down:
+        the shipped file is served again, or a page created in the studio is withdrawn."""
         self._require_approver(actor)
         if self._catalogue.find_document(doc_id) is None:
             raise NotFoundError("No such document.")
         async with self._publish_lock:
             if to_revision_id is None:
-                if doc_id not in self._base_docs:
-                    raise ConflictError("This document has no shipped version to restore.")
                 removed = await self._repo.remove_live(doc_id)
+                if removed is None:
+                    raise ConflictError("This page has no studio version to take down.")
                 await self.rebuild()
-                await self._record(actor, "restored_shipped_file", doc_id, {})
+                action = "restored_shipped_file" if doc_id in self._base_docs else "withdrawn"
+                await self._record(actor, action, doc_id, {"revision": removed.revision_id})
                 return removed
             target = await self.revision(to_revision_id)
             if target.doc_id != doc_id or target.status is not RevisionStatus.SUPERSEDED:
@@ -305,24 +313,42 @@ class StudioService:
 
     async def rebuild(self) -> None:
         """Rebuild the catalogue from the shipped files plus each live revision."""
-        live = {r.doc_id: r for r in await self._repo.live()}
+        live_revisions = await self._repo.live()
         issues = _Issues()
-        documents: list[Document] = []
-        for doc_id, base in self._base_docs.items():
-            if doc_id not in live:
-                documents.append(base)
-        for rev in live.values():
-            documents.append(
-                parse_text(
+        overlays: dict[str, Document] = {}
+        for rev in live_revisions:
+            try:
+                overlays[rev.doc_id] = parse_text(
                     rev.markdown,
                     f"studio/{rev.doc_id}@v{rev.version}.md",
                     issues,
                     status_override="published",
                 )
-            )
-        kept: list[ContentIssue] = [i for i in self._base_issues if i.doc_id not in live]
+            except ContentParseError:
+                # Never let one stored revision stop the service: serve the shipped page.
+                logger.exception("live revision %s cannot be parsed; skipped", rev.revision_id)
+        documents = [d for i, d in self._base_docs.items() if i not in overlays]
+        documents += overlays.values()
+        kept: list[ContentIssue] = [i for i in self._base_issues if i.doc_id not in overlays]
         self._catalogue.replace(documents, [*kept, *issues.items])
-        logger.info("catalogue rebuilt: %d studio revisions live", len(live))
+        self._live_signature = _signature(live_revisions)
+        logger.info("catalogue rebuilt: %d studio revisions live", len(overlays))
+
+    async def refresh_if_changed(self) -> bool:
+        """Rebuild if another process published, rolled back or withdrew a page."""
+        if _signature(await self._repo.live()) == self._live_signature:
+            return False
+        await self.rebuild()
+        return True
+
+    async def watch(self, interval_seconds: float = REFRESH_SECONDS) -> None:
+        """Keep this process's catalogue in step with the shared database."""
+        while True:
+            await asyncio.sleep(interval_seconds)
+            try:
+                await self.refresh_if_changed()
+            except Exception:  # keep watching; the next poll may succeed
+                logger.exception("catalogue refresh failed")
 
     # Helpers -------------------------------------------------------------------------
 
@@ -336,6 +362,8 @@ class StudioService:
                 if d.type is DocType.DESTINATION and d.is_public
             ),
             rate_book=self._rate_book,
+            existing_types={d.doc_id: d.type for d in docs},
+            public_ids=frozenset(d.doc_id for d in docs if d.is_public),
         )
 
     def _check(self, markdown: str, editing: str | None) -> tuple[CheckReport, Document | None]:
@@ -353,11 +381,15 @@ class StudioService:
             raise ConflictError("Only a draft can be changed.")
         return rev
 
-    async def _transition(self, rev: Revision, expected: RevisionStatus) -> Revision:
+    async def _transition(self, rev: Revision, expected: RevisionStatus, based_on: str) -> Revision:
+        """Compare-and-set on status and content: a stale read never overwrites an edit."""
         try:
-            return await self._repo.transition(rev, expected=expected)
+            return await self._repo.transition(rev, expected=expected, expected_markdown=based_on)
         except StaleRevisionError as exc:
             raise ConflictError("The revision changed. Reload it.") from exc
+
+    def has_shipped_file(self, doc_id: str) -> bool:
+        return doc_id in self._base_docs
 
     @staticmethod
     def _require_approver(actor: StaffUser) -> None:

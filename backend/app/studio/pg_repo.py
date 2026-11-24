@@ -81,7 +81,7 @@ _UPDATE = """
     UPDATE content_revisions
        SET status = %s, markdown = %s, checks = %s, reviewed_by = %s, reviewed_at = %s,
            review_note = %s
-     WHERE revision_id = %s AND status = %s
+     WHERE revision_id = %s AND status = %s AND (%s::text IS NULL OR markdown = %s)
 """
 _SUPERSEDE = """
     UPDATE content_revisions SET status = 'superseded'
@@ -127,9 +127,15 @@ class PgStudioRepo:
             row = await cur.fetchone()
         return int(row["v"]) if row else 1
 
-    async def transition(self, revision: Revision, *, expected: RevisionStatus) -> Revision:
+    async def transition(
+        self,
+        revision: Revision,
+        *,
+        expected: RevisionStatus,
+        expected_markdown: str | None = None,
+    ) -> Revision:
         async with self._pool.connection() as conn:
-            await self._update(conn, revision, expected)
+            await self._update(conn, revision, expected, expected_markdown)
         return revision
 
     async def make_live(self, revision: Revision, *, expected: RevisionStatus | None) -> Revision:
@@ -177,7 +183,9 @@ class PgStudioRepo:
         return [_row_to_revision(r) for r in rows]
 
     @staticmethod
-    async def _update(conn: Any, revision: Revision, expected: RevisionStatus) -> None:
+    async def _update(
+        conn: Any, revision: Revision, expected: RevisionStatus, based_on: str | None = None
+    ) -> None:
         cur = await conn.execute(
             _UPDATE,
             (
@@ -189,6 +197,8 @@ class PgStudioRepo:
                 revision.review_note,
                 revision.revision_id,
                 expected.value,
+                based_on,
+                based_on,
             ),
         )
         if cur.rowcount != 1:

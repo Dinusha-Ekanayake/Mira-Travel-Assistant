@@ -468,3 +468,37 @@ AI-tools section.
   - UI-DROPPED-STREAM and UI-MOBILE-KEYBOARD pass through the harness.
   - Planned cases left: ROUTE-SIMPLE, ROUTE-COMPLEX and JEV-AMBIGUOUS-MATCH. All three
     need model credit.
+
+## 2026-11-24: Security review of the new code, and fixes
+
+- **Scope:** a security-reviewer agent read everything since `074e0bf` (studio, MCP,
+  consent, stale quotes, staff proxy). It found no critical issues and no cross-visitor
+  leak, but 1 high, 5 medium and 5 low issues. I checked each finding against the code
+  before fixing it, with a test first where possible.
+- **Fixes:**
+
+  | Finding | Fix | Test |
+  |---|---|---|
+  | **H1** A small YAML "alias bomb" in a draft hung the whole API (I reproduced the hang). | The front-matter loader refuses anchors and aliases. Fields must be short text, or lists of short text. | `test_studio_hardening.py` |
+  | **(found while fixing H1)** Two content regexes were quadratic. A 50,000-character draft took **10.8 s** on the money pattern and about **13 s** on the shared "kids stay free" rule, blocking every route. | Bounded repetition. A line-anchored lookahead form of the rule. Linear `strip_hidden_comments()` replaces `<!--.*?-->`. Worst case is now under 0.1 s. | speed tests at the size limit |
+  | **M1** Checks were easy to dodge (zero-width characters, fullwidth ＄, ₹, AUD, amounts in words, unclosed `<!--`, other phrasings aimed at the assistant). | NFKC normalisation and removal of format characters. Wider currency and number-word patterns. A stricter studio-only set of "addresses the assistant" patterns. | 9 cases |
+  | **M2** Front-matter text (title, category and others) was never checked. | Every text field gets the same scan as the body. | 4 cases |
+  | **M3** A studio-created page could not be taken down. | "Withdraw this page" (approver only). Shipped pages still "Restore the original file". | `test_a_studio_page_can_be_withdrawn` |
+  | **M4** A page's type could change, and an exclusion such as the expired T14 offer was only a warning. | A type change is blocked. A page that would stay hidden is blocked. Publishing a page that isn't live now (T15) is flagged clearly. | 3 tests |
+  | **M5** The MCP process, and any second API worker, never saw later publishes. | `StudioService.watch()` polls the live-revision set every 30 s and rebuilds when it changes. Rebuild skips an unreadable stored revision instead of failing startup. | 2 tests |
+  | **L1** Idempotency: a cancelled call could release its key after saving (risk of a duplicate), and a crashed call blocked its key forever. | Only real errors release the key. A reservation stuck for 10 minutes can be reclaimed by the same request. | 2 tests |
+  | **L2** An MCP client could flood the staff queue. | A per-caller limit of 30 saved quotes or enquiries per 10 minutes. Replays don't count. | 1 test |
+  | **L3** Reading the consent setting issued a 180-day visitor cookie on page load. | GET never creates a cookie, and it is `no-store`. | Playwright |
+  | **L4** PostgreSQL browsing history had no cap and no order. | `WITH ORDINALITY`, newest 20. | (needs a database) |
+  | **L5** A submit could overwrite a newer edit of the same draft. | Compare-and-set on status **and** content (both stores). | 1 test |
+
+- **Left as is, with reasons:**
+  - **MCP confirmation:** `confirm` is chosen by the client model. It is documented as
+    a confirmation hint, not consent. The write limit and the lack of contact fields
+    contain the risk.
+  - **MCP caller identity:** the stdio principal is the local OS user.
+- **Results:**
+  - Backend: 348 passed, 2 skipped. ruff and mypy are clean.
+  - Playwright: studio, consent, resilience and accessibility suites pass. One
+    resilience run failed right after a dev-server restart and then passed 12 out of 12
+    on repeat. I'm recording it as a cold-start flake.

@@ -64,7 +64,7 @@ export function DocumentView({ document, me, run, isBusy, onOpenRevision }: Prop
         {isApprover && hasStudioVersion ? (
           <button type="button" className="mira-link self-start" disabled={isBusy}
             onClick={() => void run(() => studioApi.rollback(document.doc_id, null))}>
-            Restore the original file
+            {document.has_shipped_file ? "Restore the original file" : "Withdraw this page"}
           </button>
         ) : null}
       </section>

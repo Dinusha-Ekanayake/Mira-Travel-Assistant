@@ -16,6 +16,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
+from collections import defaultdict, deque
 from datetime import date
 from pathlib import Path
 from typing import Any, Literal
@@ -35,6 +37,9 @@ from app.rates.models import RateBook, RateSettings
 from app.security.tokens import owner_ref
 
 SUMMARY_CHARS = 280
+MAX_WRITES = 30
+WINDOW_SECONDS = 600.0
+LIMITED = "Too many quotes or enquiries from this client. Try again in a few minutes."
 _KEY = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
 
 
@@ -98,6 +103,26 @@ class TripInput(_Out):
     child_ages: list[int] = Field(default_factory=list, max_length=20)
 
 
+class WriteLimiter:
+    """Sliding-window cap on staff-visible writes (saved quotes, enquiries) per caller,
+    so a misbehaving or prompt-injected client cannot flood the staff queue."""
+
+    def __init__(self, max_writes: int = MAX_WRITES, window_seconds: float = WINDOW_SECONDS):
+        self._max = max_writes
+        self._window = window_seconds
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def allow(self, principal: str) -> bool:
+        now = time.monotonic()
+        hits = self._hits[principal]
+        while hits and now - hits[0] > self._window:
+            hits.popleft()
+        if len(hits) >= self._max:
+            return False
+        hits.append(now)
+        return True
+
+
 class MiraTools:
     def __init__(
         self,
@@ -108,6 +133,7 @@ class MiraTools:
         idempotency: IdempotencyStore,
         clock: Clock,
         pricing_settings: RateSettings | None = None,
+        limiter: WriteLimiter | None = None,
     ) -> None:
         self._catalogue = catalogue
         self._rate_book = rate_book
@@ -115,6 +141,7 @@ class MiraTools:
         self._idempotency = idempotency
         self._clock = clock
         self._pricing_settings = pricing_settings
+        self._limiter = limiter or WriteLimiter()
 
     # search_tours -----------------------------------------------------------------
 
@@ -158,6 +185,8 @@ class MiraTools:
     async def get_quote(self, principal: str, trip: TripInput) -> QuoteResult:
         self._require_public_tour(trip.tour_id)
         request = _request(trip)
+        if not self._limiter.allow(principal):  # every quote is saved for staff
+            raise ToolInputError(LIMITED)
         tracing = get_tracing()
         with tracing.turn(f"mcp:{principal}", channel="mcp", name="mcp-get_quote"):
             with tracing.span("pricing", kind="tool", input=_trace_input(trip)) as span:
@@ -244,9 +273,15 @@ class MiraTools:
         reservation = await self._idempotency.reserve(principal, idempotency_key, request_hash)
         if not reservation.is_new and reservation.result is not None:
             return EnquiryResult.model_validate({**reservation.result, "replayed": True})
+        if not self._limiter.allow(principal):  # replays above are free; new work counts
+            await self._idempotency.release(principal, idempotency_key)
+            raise ToolInputError(LIMITED)
         try:
             result = await self._new_enquiry(principal, quote_id, trip, note)
-        except BaseException:
+        except Exception:
+            # Failed before or while saving: let the caller retry with the same key.
+            # A cancellation is not caught: the enquiry may exist, so the key stays reserved
+            # (a retry is told to wait) rather than risking a duplicate.
             await self._idempotency.release(principal, idempotency_key)
             raise
         await self._idempotency.complete(principal, idempotency_key, result.model_dump(mode="json"))

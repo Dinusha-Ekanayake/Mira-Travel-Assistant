@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -169,6 +170,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        watcher: asyncio.Task[None] | None = None
         if pool is not None:
             from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
@@ -179,9 +181,12 @@ def create_app(
             graph.checkpointer = saver  # attached before the first request is served
             logger.info("PostgreSQL checkpointer ready")
             await studio.rebuild()  # serve the approved studio revisions, not just the files
+            watcher = asyncio.create_task(studio.watch())  # pick up other workers' publishes
         try:
             yield
         finally:
+            if watcher is not None:
+                watcher.cancel()
             get_tracing().flush()
             if pool is not None:
                 await pool.close()

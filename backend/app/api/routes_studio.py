@@ -65,6 +65,7 @@ class DocumentOut(BaseModel):
 
 class DocumentDetail(BaseModel):
     doc_id: str
+    has_shipped_file: bool
     markdown: str
     history: list[RevisionOut]
     events: list[AuditEvent]
@@ -137,6 +138,7 @@ async def get_document(doc_id: DocId, _: Staff, studio: Studio) -> DocumentDetai
     markdown = await studio.live_markdown(doc_id)
     return DocumentDetail(
         doc_id=doc_id,
+        has_shipped_file=studio.has_shipped_file(doc_id),
         markdown=markdown,
         history=[_out(r) for r in await studio.history(doc_id)],
         events=await studio.events(doc_id),

@@ -59,6 +59,7 @@ const AuditEvent = z.object({
 
 const DocumentDetail = z.object({
   doc_id: z.string(),
+  has_shipped_file: z.boolean(),
   markdown: z.string(),
   history: z.array(Revision),
   events: z.array(AuditEvent),

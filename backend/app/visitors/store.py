@@ -144,10 +144,14 @@ class PgVisitorStore:
             await conn.execute(
                 """
                 UPDATE visitors SET browsing = (
-                    SELECT COALESCE(jsonb_agg(v), '[]'::jsonb) FROM (
-                        SELECT v FROM jsonb_array_elements_text(browsing) AS v WHERE v <> %(t)s
-                        UNION ALL SELECT %(t)s
-                    ) AS views(v)
+                    SELECT COALESCE(jsonb_agg(v ORDER BY n), '[]'::jsonb) FROM (
+                        SELECT v, n FROM (
+                            SELECT e.v, e.n
+                              FROM jsonb_array_elements_text(browsing) WITH ORDINALITY AS e(v, n)
+                             WHERE e.v <> %(t)s
+                            UNION ALL SELECT %(t)s, 1000000
+                        ) AS all_views ORDER BY n DESC LIMIT 20
+                    ) AS views
                 ), updated_at = now()
                 WHERE visitor_ref = %(o)s AND consent_browsing
                 """,

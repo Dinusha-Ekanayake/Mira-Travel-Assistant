@@ -30,7 +30,16 @@ class StudioRepo(Protocol):
 
     async def next_version(self, doc_id: str) -> int: ...
 
-    async def transition(self, revision: Revision, *, expected: RevisionStatus) -> Revision: ...
+    async def transition(
+        self,
+        revision: Revision,
+        *,
+        expected: RevisionStatus,
+        expected_markdown: str | None = None,
+    ) -> Revision:
+        """Store ``revision`` if the stored one still has status ``expected`` (and, when
+        given, still has ``expected_markdown``)."""
+        ...
 
     async def make_live(self, revision: Revision, *, expected: RevisionStatus | None) -> Revision:
         """Store ``revision`` (status PUBLISHED) and supersede the previous live one.
@@ -85,9 +94,18 @@ class InMemoryStudioRepo:
             (r.version for r in self._revisions.values() if r.doc_id == doc_id), default=0
         )
 
-    async def transition(self, revision: Revision, *, expected: RevisionStatus) -> Revision:
+    async def transition(
+        self,
+        revision: Revision,
+        *,
+        expected: RevisionStatus,
+        expected_markdown: str | None = None,
+    ) -> Revision:
         async with self._lock:
             self._check(revision.revision_id, expected)
+            current = self._revisions[revision.revision_id]
+            if expected_markdown is not None and current.markdown != expected_markdown:
+                raise StaleRevisionError("the draft was edited since it was read; reload it")
             self._revisions[revision.revision_id] = revision
             return revision
 

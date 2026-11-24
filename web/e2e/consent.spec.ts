@@ -18,3 +18,10 @@ test("personalisation is opt-in and can be withdrawn", async ({ page }) => {
   const state = await page.request.get("/api/visitor/consent");
   expect(await state.json()).toEqual({ consent: false });
 });
+
+test("reading the setting does not create a visitor cookie", async ({ request }) => {
+  const response = await request.get("/api/visitor/consent");
+  expect(await response.json()).toEqual({ consent: false });
+  expect(response.headers()["set-cookie"]).toBeUndefined();
+  expect(response.headers()["cache-control"]).toContain("no-store");
+});
