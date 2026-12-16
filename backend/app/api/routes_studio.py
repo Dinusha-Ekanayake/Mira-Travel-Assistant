@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.api.routes_staff import current_staff, require_csrf
 from app.security.staff import StaffUser
@@ -21,7 +21,8 @@ router = APIRouter(prefix="/staff/studio")
 DocId = Annotated[str, Path(pattern=r"^[TDP]\d{2,3}$")]
 RevisionId = Annotated[str, Path(pattern=r"^R-[0-9A-F]{10}$")]
 Markdown = Annotated[str, Field(min_length=1, max_length=MAX_MARKDOWN_CHARS)]
-Note = Annotated[str, Field(min_length=1, max_length=1000)]
+# Stripped before the length check, so a blank review note is refused rather than stored.
+Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
 def _studio(request: Request) -> StudioService:
