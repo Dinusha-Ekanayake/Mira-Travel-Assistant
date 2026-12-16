@@ -323,3 +323,10 @@ def test_ready_reveals_details_only_to_the_web_server(client: TestClient) -> Non
     assert detailed["status"] == "ready"
     assert detailed["public_documents"] > 0
     assert detailed["durable_state"] is False
+
+
+def test_callers_naming_no_visitor_share_one_allowance() -> None:
+    client = _client(agent_turns_per_5min=1, rate_limit_ip_multiplier=2)
+    codes = [client.post("/agent", json={}, headers=_h()).status_code for _ in range(3)]
+    assert codes == [422, 422, 429]  # omitting the visitor header is not a way around limits
+    assert client.post("/agent", json={}, headers=_h(_visitor())).status_code == 422

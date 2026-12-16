@@ -38,6 +38,8 @@ ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 OPEN_PATHS = {"/health", "/ready"}
 _VISITOR = re.compile(r"^v-[A-Za-z0-9_-]{20,64}$")
 FIVE_MINUTES, TEN_MINUTES, DAY = 300.0, 600.0, 86_400.0
+# Shared rate-limit key for callers identified by neither a visitor nor an address.
+ANONYMOUS = "anonymous"
 
 
 def _headers(scope: Scope) -> dict[str, str]:
@@ -169,9 +171,12 @@ class RequestLimitsMiddleware:
                 keys.append((per_visitor, owner))
             if ip:
                 keys.append((per_ip, ip))
-        # Neither known: an unauthenticated in-process caller (tests, evals). With a token
-        # configured the web server always names a visitor.
-        return check_all(keys) if keys else 0.0
+        if not keys:
+            # Neither known (no visitor named and no usable address): all such callers
+            # share one address-sized allowance, so leaving out the visitor header can
+            # never mean unlimited model calls.
+            keys = [(per_ip, ANONYMOUS) for _, per_ip in rule.limits]
+        return check_all(keys)
 
     def _agent_problem(self, body: bytes) -> tuple[int, str] | None:
         """Bound the AG-UI run input before the framework parses it in full."""
