@@ -61,9 +61,8 @@ def make_planner(deps: GraphDeps) -> Any:
 
         messages: list[AnyMessage] = []
         if kind == "not_in_catalogue":
-            lead = (
-                f"I don't see {requested} in our published tours, so I can't describe or price it."
-            )
+            # Never repeat the model's paraphrase of the request in the company's voice.
+            lead = "I don't see that in our published tours, so I can't describe or price it."
         else:
             lead = "We don't sell that exact trip as a package, so I won't put a price on it."
         if ranking.suggestions and kind == "custom_trip":

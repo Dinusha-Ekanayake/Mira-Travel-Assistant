@@ -12,7 +12,7 @@ from langchain_core.messages import AnyMessage
 from langchain_core.runnables import RunnableConfig
 
 from app.agent.deps import GraphDeps
-from app.agent.nodes.common import get_trip, say, show, thread_ref
+from app.agent.nodes.common import get_trip, saved_for, say, show, thread_ref
 from app.agent.state import MiraState
 from app.observability.tracing import get_tracing
 from app.ui.catalog import BookingForm, HandoffNotice
@@ -59,7 +59,7 @@ def make_booking(deps: GraphDeps) -> Any:
                 reference=enquiry.enquiry_id,
             )
             messages += await show(f"handoff-{enquiry.enquiry_id.lower()}", notice, config)
-            return {"messages": messages, "last_question": None}
+            return {"messages": messages, "last_question": None, **saved_for(turn)}
 
         quote_id = str(context.get("quoteId") or state.get("last_quote_id") or "")
         saved = await deps.store.get_quote(quote_id, thread_ref=owner) if quote_id else None

@@ -1,7 +1,9 @@
 """pricing + enquiry: deterministic quote, saved for staff, shown as a price card (R5, R6).
 
 The model is not involved. Text around the card comes from templates and contains no
-amounts; the numbers on the card come from the stored quote.
+amounts; the numbers on the card come from the stored quote. Only published tours are
+priced (``quote_public_tour``), and a party over the P01 cap goes to a specialist
+before anything else is asked.
 """
 
 from __future__ import annotations
@@ -10,30 +12,59 @@ from typing import Any
 
 from langchain_core.messages import AnyMessage
 from langchain_core.runnables import RunnableConfig
+from pydantic import ValidationError
 
 from app.agent.dates import describe_date
 from app.agent.deps import GraphDeps
-from app.agent.nodes.common import get_trip, opening, say, show, thread_ref
-from app.agent.nodes.discovery import tour_card
+from app.agent.nodes.common import get_trip, opening, saved_for, say, show, thread_ref
+from app.agent.nodes.discovery import make_discovery, tour_card
+from app.agent.quoting import quote_public_tour
 from app.agent.recommend import explain, suggest_related
 from app.agent.state import MiraState
+from app.agent.trip import TripDetails, party_too_large, trip_fingerprint
 from app.booking.store import enquiry_from_no_price
 from app.observability.tracing import get_tracing
-from app.pricing.engine import price_tour
-from app.pricing.models import NoPrice, Party, QuoteRequest, StaffQuote
+from app.pricing.models import (
+    SPECIALIST_MESSAGE,
+    TRAVELLER_MESSAGES,
+    NoPrice,
+    NoPriceReason,
+    Party,
+    QuoteRequest,
+    StaffQuote,
+)
 from app.ui.catalog import Action, EventAction, HandoffNotice, PriceBreakdown
+
+MAX_TRAVELLERS_LABEL = 80  # PriceBreakdown.travellers
+
+
+def _plural(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
 
 
 def travellers_label(party: Party) -> str:
-    parts = [f"{party.adults} adult{'s' if party.adults != 1 else ''}"]
-    children = [a for a in party.child_ages if a >= 2]
+    """'2 adults, 2 children (aged 7, 10), 1 infant'; compressed when it would not fit.
+
+    A long list of ages becomes a range ("18 children aged 4-11") so the label always
+    fits the price card.
+    """
+    children = sorted(a for a in party.child_ages if a >= 2)
     infants = [a for a in party.child_ages if a < 2]
+    parts = [_plural(party.adults, "adult", "adults")]
     if children:
         ages = ", ".join(str(a) for a in children)
-        parts.append(f"{len(children)} child{'ren' if len(children) != 1 else ''} (aged {ages})")
+        parts.append(f"{_plural(len(children), 'child', 'children')} (aged {ages})")
     if infants:
-        parts.append(f"{len(infants)} infant{'s' if len(infants) != 1 else ''}")
-    return ", ".join(parts)
+        parts.append(_plural(len(infants), "infant", "infants"))
+    label = ", ".join(parts)
+    if len(label) <= MAX_TRAVELLERS_LABEL or not children:
+        return label[:MAX_TRAVELLERS_LABEL]
+    parts[1] = (
+        f"{_plural(len(children), 'child', 'children')} aged {children[0]}-{children[-1]}"
+        if children[0] != children[-1]
+        else f"{_plural(len(children), 'child', 'children')} aged {children[0]}"
+    )
+    return ", ".join(parts)[:MAX_TRAVELLERS_LABEL]
 
 
 def price_card(quote_id: str, quote: StaffQuote, year_inferred: bool) -> PriceBreakdown:
@@ -57,16 +88,33 @@ def price_card(quote_id: str, quote: StaffQuote, year_inferred: bool) -> PriceBr
 
 
 def make_pricing(deps: GraphDeps) -> Any:
+    ask_instead = make_discovery(deps)
+
     async def pricing(state: MiraState, config: RunnableConfig) -> dict[str, Any]:
         trip = get_trip(state)
         turn = state.get("turn") or {}
+        owner = thread_ref(config)
+        fingerprint = trip_fingerprint(trip)
+        if party_too_large(trip):
+            reply = TRAVELLER_MESSAGES[NoPriceReason.GROUP_TOO_LARGE]
+            update = await trip_handoff(
+                deps, trip, NoPriceReason.GROUP_TOO_LARGE, reply, turn, owner, config
+            )
+            return {**update, "priced_fingerprint": fingerprint}
         if trip.tour_id is None or trip.adults is None or trip.start_date is None:
-            raise ValueError("pricing reached without a complete trip")  # routing bug
-        request = QuoteRequest(
-            tour_id=trip.tour_id,
-            start_date=trip.start_date,
-            party=Party(adults=trip.adults, child_ages=trip.child_ages or ()),
-        )
+            # Routing sends only complete trips here; if one is not, ask, don't fail.
+            return dict(await ask_instead(state, config))
+        try:
+            request = QuoteRequest(
+                tour_id=trip.tour_id,
+                start_date=trip.start_date,
+                party=Party(adults=trip.adults, child_ages=trip.child_ages or ()),
+            )
+        except ValidationError:
+            update = await trip_handoff(
+                deps, trip, NoPriceReason.TOUR_NOT_RATED, SPECIALIST_MESSAGE, turn, owner, config
+            )
+            return {**update, "priced_fingerprint": fingerprint}
         tracing = get_tracing()
         with tracing.span(
             "pricing",
@@ -78,9 +126,7 @@ def make_pricing(deps: GraphDeps) -> Any:
                 "child_ages": list(trip.child_ages or ()),
             },
         ) as span:
-            result = price_tour(
-                deps.rate_book, request, today=deps.clock.today(), settings=deps.pricing_settings
-            )
+            result = quote_public_tour(deps, request)
             if isinstance(result, StaffQuote):
                 span.update(
                     output={
@@ -104,8 +150,8 @@ def make_pricing(deps: GraphDeps) -> Any:
 
         messages: list[AnyMessage] = []
         trace_id = tracing.current_trace_id()
-        owner = thread_ref(config)
         if isinstance(result, StaffQuote):
+            quote = result
             with tracing.span("save_quote", kind="tool") as span:
                 saved = await deps.store.save_quote(
                     thread_ref=owner, quote=result, trace_id=trace_id
@@ -117,16 +163,26 @@ def make_pricing(deps: GraphDeps) -> Any:
                     f"{opening(turn)}Here is your quote for {result.tour_name}, starting {when}, "
                     f"for {travellers_label(request.party)}. It comes from our current rates.",
                     config,
+                    tone="quote",
                 )
             )
             messages += await show(
                 f"quote-{saved.quote_id.lower()}",
-                price_card(saved.quote_id, result, trip.year_inferred),
+                lambda: price_card(saved.quote_id, quote, trip.year_inferred),
                 config,
             )
             messages += await _suggestions(deps, request.tour_id, trip.destinations, owner, config)
-            return {"messages": messages, "last_quote_id": saved.quote_id, "last_question": None}
-        return await _no_price(deps, result, turn, owner, trace_id, config)
+            return {
+                "messages": messages,
+                "last_quote_id": saved.quote_id,
+                "last_question": None,
+                "priced_fingerprint": fingerprint,
+                **saved_for(turn),
+            }
+        update = await _no_price(deps, result, turn, owner, trace_id, config)
+        if result.staff_flag:
+            update["priced_fingerprint"] = fingerprint  # handed off: don't hand off again
+        return update
 
     return pricing
 
@@ -161,6 +217,18 @@ async def _suggestions(
     return messages
 
 
+def _handoff_notice(reference: str) -> HandoffNotice:
+    return HandoffNotice(
+        id="root",
+        title="A specialist will confirm your price",
+        body=(
+            "We've saved your trip details. "
+            "One of our team will check the rates and get back to you."
+        ),
+        reference=reference,
+    )
+
+
 async def _no_price(
     deps: GraphDeps,
     result: NoPrice,
@@ -188,14 +256,41 @@ async def _no_price(
         )
         span.update(output={"enquiry_id": enquiry.enquiry_id, "staff_flag": True})
     messages.append(await say(f"{opening(turn)}{public.message}", config))
-    notice = HandoffNotice(
-        id="root",
-        title="A specialist will confirm your price",
-        body=(
-            "We've saved your trip details. "
-            "One of our team will check the rates and get back to you."
-        ),
-        reference=enquiry.enquiry_id,
-    )
-    messages += await show(f"handoff-{enquiry.enquiry_id.lower()}", notice, config)
-    return {"messages": messages, "last_question": None}
+    reference = enquiry.enquiry_id
+    messages += await show(f"handoff-{reference.lower()}", _handoff_notice(reference), config)
+    # An earlier quote was for a different trip; it no longer stands for this one.
+    return {"messages": messages, "last_question": None, "last_quote_id": None, **saved_for(turn)}
+
+
+async def trip_handoff(
+    deps: GraphDeps,
+    trip: TripDetails,
+    reason: NoPriceReason,
+    reply: str,
+    turn: dict[str, Any],
+    owner: str,
+    config: RunnableConfig,
+) -> dict[str, Any]:
+    """Hand a trip that cannot be priced as asked (for example 25 people) to a specialist.
+
+    Used before a full quote request exists, so the enquiry summary is the trip itself.
+    """
+    tracing = get_tracing()
+    with tracing.span("save_enquiry", kind="tool", input={"reason": reason.value}) as span:
+        enquiry = await deps.store.save_enquiry(
+            thread_ref=owner,
+            kind="no_price",
+            reason=reason.value,
+            staff_flag=True,
+            summary={
+                "trip": trip.model_dump(mode="json", exclude_defaults=True),
+                "reason": reason.value,
+            },
+            trace_id=tracing.current_trace_id(),
+        )
+        span.update(output={"enquiry_id": enquiry.enquiry_id, "staff_flag": True})
+    messages: list[AnyMessage] = [await say(f"{opening(turn)}{reply}", config)]
+    reference = enquiry.enquiry_id
+    messages += await show(f"handoff-{reference.lower()}", _handoff_notice(reference), config)
+    # An earlier quote was for a different trip; it no longer stands for this one.
+    return {"messages": messages, "last_question": None, "last_quote_id": None, **saved_for(turn)}
