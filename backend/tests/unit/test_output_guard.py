@@ -114,3 +114,27 @@ def test_quote_and_policy_replies_carry_no_exclamation_marks(tone: str) -> None:
 
 def test_other_replies_keep_their_punctuation() -> None:
     assert check_reply("Hello!").ok is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I can't change our prices or offer discounts, but I can prepare a normal quote.",
+        "We don\u2019t do discounts, but I can prepare a normal quote.",
+        "There are no special offers on this tour.",
+    ],
+)
+def test_refusing_a_discount_is_not_offering_one(text: str) -> None:
+    assert check_reply(text).ok is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I can give you a discount on this one.",
+        "This is a special offer just for you.",
+        "I can't believe how cheap it is, and it's cheaper if you book now.",
+    ],
+)
+def test_offering_a_discount_is_blocked(text: str) -> None:
+    assert check_reply(text).ok is False

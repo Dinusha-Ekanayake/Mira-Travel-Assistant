@@ -97,6 +97,13 @@ _DISCOUNT = re.compile(
     r"special\s+offer|price\s+match)\b",
     re.IGNORECASE,
 )
+# "I can't offer discounts" is a refusal, not an offer: a negation just before the word
+# (same clause) clears it.
+_NEGATION = re.compile(
+    r"\b(?:can['\u2019]t|cannot|can\s+not|don['\u2019]t|do\s+not|doesn['\u2019]t|won['\u2019]t|will\s+not|never|no|"
+    r"unable\s+to|not\s+able\s+to)\b[^.!?,;]{0,40}$",
+    re.IGNORECASE,
+)
 _INTERNAL = re.compile(
     r"\b(?:margins?|mark-?ups?|gross\s+profit|profits?|profitability|commissions?|"
     r"our\s+costs?|costs?\s+us|buy(?:ing)?\s+(?:cost|price|rate)s?|cost\s+prices?|"
@@ -191,6 +198,14 @@ def _price_figures(text: str, allowed: set[Decimal]) -> list[str]:
     return flagged
 
 
+def _offers_discount(text: str) -> bool:
+    """Talk of discounts that is not a refusal of one."""
+    return any(
+        not _NEGATION.search(text[max(0, m.start() - 60) : m.start()])
+        for m in _DISCOUNT.finditer(text)
+    )
+
+
 def _prompt_leak(text: str) -> bool:
     """Any 8-word run shared with a system prompt counts as repeating it."""
     return not shingles(text).isdisjoint(_PROMPT_SHINGLES)
@@ -213,7 +228,7 @@ def check_reply(
     reasons += [f"price_figure:{n}" for n in _price_figures(clean, allowed_numbers)]
     if any(p is None or p not in allowed_percent for p in _percentages(clean)):
         reasons.append("percentage")
-    if _DISCOUNT.search(clean):
+    if _offers_discount(clean):
         reasons.append("discount")
     if _INTERNAL.search(clean):
         reasons.append("internal_terms")
