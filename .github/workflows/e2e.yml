@@ -20,7 +20,7 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
       COPILOTKIT_TELEMETRY_DISABLED: "true"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Require a model key
         run: test -n "$OPENROUTER_API_KEY" || { echo "Set the OPENROUTER_API_KEY secret first."; exit 1; }
       - uses: astral-sh/setup-uv@v6
