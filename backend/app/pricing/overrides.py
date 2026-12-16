@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from app.pricing.models import PUBLIC_BOOKING_CAP
 from app.rates.models import RateSettings
 
 
@@ -73,7 +74,9 @@ class PricingOverrides(BaseModel):
     rounding_step_usd: Decimal | None = Field(default=None, ge=Decimal("0.01"), le=100)
     fx_lkr_per_usd: Decimal | None = Field(default=None, ge=1, le=10_000)
     full_payment_window_days: int | None = Field(default=None, ge=0, le=365)
-    max_group_size: int | None = Field(default=None, ge=1, le=100)
+    # The public booking cap (P01) and the vehicle bands both stop at 20, so a larger
+    # value would change nothing; it is refused rather than silently ignored.
+    max_group_size: int | None = Field(default=None, ge=1)
 
     @field_validator("*", mode="before")
     @classmethod
@@ -88,6 +91,17 @@ class PricingOverrides(BaseModel):
                     raise ValueError("value must be finite")
             except ArithmeticError as exc:
                 raise ValueError(f"not a number: {value!r}") from exc
+        return value
+
+    @field_validator("max_group_size")
+    @classmethod
+    def _within_public_cap(cls, value: int | None) -> int | None:
+        if value is not None and value > PUBLIC_BOOKING_CAP:
+            raise ValueError(
+                f"max_group_size can be at most {PUBLIC_BOOKING_CAP}: the public booking cap "
+                f"(policy P01) and the vehicle bands stop at {PUBLIC_BOOKING_CAP} travellers, "
+                "so a larger value would have no effect"
+            )
         return value
 
     def changed_keys(self) -> list[str]:

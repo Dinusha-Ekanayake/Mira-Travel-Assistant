@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import statistics
 import subprocess
 from collections import defaultdict
@@ -62,7 +63,9 @@ def _usage_table(
     rows = []
     for (call, model), rs in sorted(groups.items()):
         latencies = sorted(r.latency_ms for r in rs)
-        p95 = latencies[min(len(latencies) - 1, int(0.95 * len(latencies)))]
+        # Nearest-rank percentile: the smallest value with at least 95% of calls at or below
+        # it. int(0.95 * n) was one rank too high (with 20 calls it reported the maximum).
+        p95 = latencies[max(0, math.ceil(0.95 * len(latencies)) - 1)]
         rows.append(
             {
                 "call": call,
