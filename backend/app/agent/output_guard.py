@@ -224,7 +224,8 @@ def check_reply(
         # A price-like slip in a plain reply gets the "ask for a quote" fallback; an
         # answer about a policy, or a leak, gets a neutral one (a quote would not fit).
         price_block = any(r.startswith(_PRICE_REASONS) for r in reasons)
-        fallback = SAFE_REPLY if price_block and not cited else NEUTRAL_REPLY
+        leak = "prompt_leak" in reasons or "internal_terms" in reasons
+        fallback = SAFE_REPLY if price_block and not cited and not leak else NEUTRAL_REPLY
         return GuardResult(False, tuple(reasons), fallback)
     if tone is not None and "!" in clean:
         # Brand voice: quotes and policy answers carry no exclamation marks.
