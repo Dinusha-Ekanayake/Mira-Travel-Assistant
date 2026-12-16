@@ -1,6 +1,6 @@
 # Common developer tasks. Run `make help` for the list.
 .DEFAULT_GOAL := help
-.PHONY: help setup env api web mcp check check-backend check-web test e2e up up-lite down clean
+.PHONY: help setup env api web mcp check check-backend check-web test e2e eval up up-lite down clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -34,6 +34,10 @@ test: ## Backend tests with coverage
 
 e2e: ## Browser journeys (needs the API and web running, and a model key)
 	cd web && npx playwright test
+
+eval: ## Run the evaluation suite in Docker (real model calls: needs a key and costs money)
+	mkdir -p reports
+	MIRA_UID=$$(id -u) MIRA_GID=$$(id -g) docker compose run --rm --build eval $(EVAL_ARGS)
 
 up: ## Start the full stack with Docker Compose, tracing included
 	docker compose up --build

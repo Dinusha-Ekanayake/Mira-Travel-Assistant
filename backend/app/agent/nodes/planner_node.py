@@ -8,7 +8,7 @@ from langchain_core.messages import AnyMessage
 from langchain_core.runnables import RunnableConfig
 
 from app.agent.deps import GraphDeps
-from app.agent.nodes.common import get_trip, opening, say, show, thread_ref
+from app.agent.nodes.common import get_trip, opening, saved_for, say, show, thread_ref
 from app.agent.nodes.discovery import tour_card
 from app.agent.planner import rank_tours
 from app.agent.state import MiraState
@@ -61,9 +61,8 @@ def make_planner(deps: GraphDeps) -> Any:
 
         messages: list[AnyMessage] = []
         if kind == "not_in_catalogue":
-            lead = (
-                f"I don't see {requested} in our published tours, so I can't describe or price it."
-            )
+            # Never repeat the model's paraphrase of the request in the company's voice.
+            lead = "I don't see that in our published tours, so I can't describe or price it."
         else:
             lead = "We don't sell that exact trip as a package, so I won't put a price on it."
         if ranking.suggestions and kind == "custom_trip":
@@ -82,6 +81,6 @@ def make_planner(deps: GraphDeps) -> Any:
             reference=enquiry.enquiry_id,
         )
         messages += await show(f"handoff-{enquiry.enquiry_id.lower()}", notice, config)
-        return {"messages": messages, "last_question": None}
+        return {"messages": messages, "last_question": None, **saved_for(turn)}
 
     return planner

@@ -18,6 +18,12 @@ from app.rates.models import Currency, TourType
 
 ADULT_RATE_AGE = 12  # Children 12 and over pay adult rates (policy P03).
 INFANT_MAX_AGE = 1  # Infants under 2 travel free.
+PUBLIC_BOOKING_CAP = 20  # Policy P01: private tours are for 1 to 20 travellers.
+# READ ME rule 4 puts each child's extra bed "in a parent's room". A double holding two
+# adults and two children (S03) is the largest family room the workbook prices; a third
+# extra bed in one room is not something any of the contracted hotels is known to offer.
+MAX_EXTRA_BEDS_PER_ROOM = 2
+TOUR_ID_PATTERN = r"^T\d{2,3}$"
 
 
 class _Frozen(BaseModel):
@@ -46,6 +52,11 @@ class Party(_Frozen):
         return sum(1 for a in self.child_ages if INFANT_MAX_AGE < a < ADULT_RATE_AGE)
 
     @property
+    def children_at_adult_rate(self) -> int:
+        """Children aged 12-17: still children, but charged adult rates."""
+        return sum(1 for a in self.child_ages if a >= ADULT_RATE_AGE)
+
+    @property
     def infants(self) -> int:
         return sum(1 for a in self.child_ages if a <= INFANT_MAX_AGE)
 
@@ -61,7 +72,7 @@ class Party(_Frozen):
 
 
 class QuoteRequest(_Frozen):
-    tour_id: str = Field(pattern=r"^T\d{2}$")
+    tour_id: str = Field(pattern=TOUR_ID_PATTERN)
     start_date: date
     party: Party
 
@@ -84,7 +95,8 @@ class TravellerQuote(_Frozen):
     start_date: date
     end_date: date
     adults: int
-    children: int
+    children: int  # aged 2-11, on child rates
+    children_at_adult_rate: int  # aged 12-17, charged as adults
     infants: int
     currency: Literal["USD"] = "USD"
     price_usd: Decimal
@@ -130,7 +142,8 @@ class StaffQuote(_Frozen):
             start_date=self.request.start_date,
             end_date=self.end_date,
             adults=party.adults,
-            children=len(party.child_ages) - party.infants,
+            children=party.rated_children,
+            children_at_adult_rate=party.children_at_adult_rate,
             infants=party.infants,
             price_usd=self.price_usd,
             deposit_usd=self.deposit_usd,
@@ -153,6 +166,8 @@ class NoPriceReason(StrEnum):
     RATE_INVALID = "rate_invalid"
     START_DATE_NOT_IN_FUTURE = "start_date_not_in_future"
     NO_ADULT_TRAVELLER = "no_adult_traveller"
+    ROOMING_UNSUPPORTED = "rooming_unsupported"
+    TOUR_NOT_LAUNCHED = "tour_not_launched"
 
 
 SPECIALIST_MESSAGE = (
@@ -167,6 +182,10 @@ TRAVELLER_MESSAGES: dict[NoPriceReason, str] = {
     ),
     NoPriceReason.START_DATE_NOT_IN_FUTURE: "Please choose a start date after today.",
     NoPriceReason.NO_ADULT_TRAVELLER: "How many adults will be travelling?",
+    NoPriceReason.ROOMING_UNSUPPORTED: (
+        "I can't price the rooms for this group automatically. One of our travel specialists "
+        "will suggest a room arrangement and confirm the price with you."
+    ),
 }
 
 

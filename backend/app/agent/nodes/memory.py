@@ -11,11 +11,11 @@ from app.agent.dates import describe_date
 from app.agent.deps import GraphDeps
 from app.agent.nodes.common import get_trip, say, show, thread_ref
 from app.agent.nodes.pricing_node import price_card
+from app.agent.quoting import quote_public_tour
 from app.agent.state import MiraState
-from app.agent.trip import TripDetails, next_missing
+from app.agent.trip import TripDetails, next_missing, trip_fingerprint
 from app.booking.store import SavedQuote, enquiry_from_no_price
 from app.observability.tracing import get_tracing
-from app.pricing.engine import price_tour
 from app.pricing.models import NoPrice, NoPriceReason, StaffQuote
 from app.ui.catalog import HandoffNotice
 
@@ -49,12 +49,8 @@ def make_welcome(deps: GraphDeps) -> Any:
         with get_tracing().span(
             "revalidate_quote", kind="tool", input={"quote_id": saved.quote_id}
         ) as span:
-            fresh = price_tour(
-                deps.rate_book,
-                saved.quote.request,
-                today=deps.clock.today(),
-                settings=deps.pricing_settings,
-            )
+            # Re-checked like a new quote: a tour withdrawn since is no longer priced.
+            fresh = quote_public_tour(deps, saved.quote.request)
             unchanged = isinstance(fresh, StaffQuote) and (fresh.price_usd, fresh.deposit_usd) == (
                 saved.quote.price_usd,
                 saved.quote.deposit_usd,
@@ -71,11 +67,16 @@ def make_welcome(deps: GraphDeps) -> Any:
             )
             messages += await show(
                 f"quote-{saved.quote_id.lower()}",
-                price_card(saved.quote_id, saved.quote, trip.year_inferred),
+                lambda: price_card(saved.quote_id, saved.quote, trip.year_inferred),
                 config,
             )
-            return {"messages": messages, "last_question": None}
+            return {
+                "messages": messages,
+                "last_question": None,
+                "priced_fingerprint": trip_fingerprint(trip),
+            }
         if isinstance(fresh, StaffQuote):
+            fresh_quote = fresh
             updated = await deps.store.save_quote(
                 thread_ref=owner, quote=fresh, trace_id=get_tracing().current_trace_id()
             )
@@ -88,10 +89,15 @@ def make_welcome(deps: GraphDeps) -> Any:
             )
             messages += await show(
                 f"quote-{updated.quote_id.lower()}",
-                price_card(updated.quote_id, fresh, trip.year_inferred),
+                lambda: price_card(updated.quote_id, fresh_quote, trip.year_inferred),
                 config,
             )
-            return {"messages": messages, "last_quote_id": updated.quote_id, "last_question": None}
+            return {
+                "messages": messages,
+                "last_quote_id": updated.quote_id,
+                "last_question": None,
+                "priced_fingerprint": trip_fingerprint(trip),
+            }
         return await _stale(deps, saved, fresh, trip, owner, config)
 
     return welcome
@@ -149,11 +155,21 @@ async def _stale(
         reference=enquiry.enquiry_id,
     )
     messages += await show(f"handoff-{enquiry.enquiry_id.lower()}", notice, config)
-    return {"messages": messages, "last_quote_id": None, "last_question": None}
+    return {
+        "messages": messages,
+        "last_quote_id": None,
+        "last_question": None,
+        "priced_fingerprint": trip_fingerprint(trip),
+    }
 
 
 def make_remember(deps: GraphDeps) -> Any:
-    """Save what Mira knows after every turn, so a returning visitor isn't asked again."""
+    """Save what Mira knows after every turn, so a returning visitor isn't asked again.
+
+    Also records which traveller message this turn answered. It is written last, once
+    the turn has finished, so a rerun without a new message ends early, while a turn
+    that failed part-way can still be retried.
+    """
 
     async def remember(state: MiraState, config: RunnableConfig) -> dict[str, Any]:
         trip = state.get("trip") or {}
@@ -163,6 +179,7 @@ def make_remember(deps: GraphDeps) -> Any:
             )
             if trip.get("tour_id"):
                 await deps.visitors.record_view(thread_ref(config), str(trip["tour_id"]))
-        return {}
+        human_id = (state.get("turn") or {}).get("human_id")
+        return {"last_human_id": human_id} if human_id else {}
 
     return remember

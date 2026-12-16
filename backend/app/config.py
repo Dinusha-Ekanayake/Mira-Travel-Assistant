@@ -10,10 +10,18 @@ from typing import Literal
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.security.tokens import derive_key
+
+# The repository root in a checkout, and /srv/mira in the image (the Dockerfile keeps the
+# same backend/ layout), so `.env`, evals/ and reports/ resolve the same way in both.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATASET_ROOT = REPO_ROOT / "GenAI-Intern-Take-Home-Assignment" / "ceylon-compass-dataset"
 
 Environment = Literal["dev", "test", "demo", "prod"]
+# The web server already refuses secrets shorter than 16 characters; production asks for
+# what scripts/bootstrap_env.py generates (32 random bytes, 43 characters).
+MIN_SECRET_CHARS = 32
+MIN_PASSWORD_CHARS = 12
 
 
 class Settings(BaseSettings):
@@ -29,6 +37,13 @@ class Settings(BaseSettings):
     dataset_root: Path = DEFAULT_DATASET_ROOT
     # Fixed booking date for reproducible quotes. Unset means "today in Sri Lanka".
     today: date | None = None
+
+    @field_validator("today", mode="before")
+    @classmethod
+    def _blank_today_is_unset(cls, value: object) -> object:
+        """``MIRA_TODAY=`` (as Compose passes an unset variable) means the real date."""
+        return None if isinstance(value, str) and not value.strip() else value
+
     # Demo-only pricing overrides; refused unless env == "demo".
     pricing_overrides: Path | None = None
 
@@ -93,20 +108,66 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("MIRA_APPROVER_PASSWORD")
     )
     cookie_secure: bool = Field(default=False, validation_alias=AliasChoices("MIRA_COOKIE_SECURE"))
+    # Small pause after a failed staff sign-in, on top of the sign-in rate limits.
+    login_failure_delay_seconds: float = Field(default=0.25, ge=0, le=5)
+
+    # Public endpoint limits (429 with Retry-After). Per verified visitor; the same limits
+    # times ``rate_limit_ip_multiplier`` apply per client IP when the IP is known.
+    agent_turns_per_5min: int = Field(default=20, ge=1)
+    agent_turns_per_day: int = Field(default=200, ge=1)
+    checkout_attempts_per_10min: int = Field(default=10, ge=1)
+    consent_changes_per_10min: int = Field(default=20, ge=1)
+    rate_limit_ip_multiplier: int = Field(default=3, ge=1)
+    # Request size caps (413). The agent receives the whole conversation on every turn.
+    max_body_bytes_agent: int = Field(default=256 * 1024, ge=1024)
+    max_body_bytes_studio: int = Field(default=512 * 1024, ge=1024)
+    max_body_bytes: int = Field(default=16 * 1024, ge=1024)
+    agent_max_messages: int = Field(default=200, ge=1)
+    agent_max_thread_id_chars: int = Field(default=128, ge=8)
 
     def assert_production_safe(self) -> None:
-        """Refuse to start in prod with development defaults."""
+        """Refuse to start in prod with development defaults or weak secrets."""
         if self.env != "prod":
             return
         problems = []
-        if self.session_secret.get_secret_value().startswith("dev-only"):
-            problems.append("MIRA_SESSION_SECRET")
-        if self.internal_token is None:
-            problems.append("MIRA_INTERNAL_TOKEN")
+        secret = self.session_secret.get_secret_value()
+        token = self.internal_token.get_secret_value() if self.internal_token else None
+        if secret.startswith("dev-only"):
+            problems.append("MIRA_SESSION_SECRET is the development default; generate one")
+        elif len(secret) < MIN_SECRET_CHARS:
+            problems.append(f"MIRA_SESSION_SECRET must be at least {MIN_SECRET_CHARS} characters")
+        if token is None:
+            problems.append("MIRA_INTERNAL_TOKEN must be set")
+        elif len(token) < MIN_SECRET_CHARS:
+            problems.append(f"MIRA_INTERNAL_TOKEN must be at least {MIN_SECRET_CHARS} characters")
+        elif token == secret:
+            problems.append("MIRA_INTERNAL_TOKEN and MIRA_SESSION_SECRET must differ")
         if not self.cookie_secure:
-            problems.append("MIRA_COOKIE_SECURE")
+            problems.append("MIRA_COOKIE_SECURE must be true (serve over HTTPS)")
+        if self.database_url is None:
+            problems.append("MIRA_DATABASE_URL must be set (in-memory state is lost on restart)")
+        if self.today is not None:
+            problems.append("MIRA_TODAY must be unset (a fixed date is for tests and demos)")
+        for name, password in (
+            ("MIRA_AGENT_PASSWORD", self.agent_password),
+            ("MIRA_APPROVER_PASSWORD", self.approver_password),
+        ):
+            if password is None:
+                problems.append(f"{name} must be set")
+            elif len(password.get_secret_value()) < MIN_PASSWORD_CHARS:
+                problems.append(f"{name} must be at least {MIN_PASSWORD_CHARS} characters")
         if problems:
-            raise RuntimeError(f"unsafe production configuration: set {problems}")
+            raise RuntimeError("unsafe production configuration: " + "; ".join(problems))
+
+    @property
+    def staff_session_key(self) -> str:
+        """Signing key for staff session cookies, derived from MIRA_SESSION_SECRET."""
+        return derive_key(self.session_secret.get_secret_value(), "staff-session-v1")
+
+    @property
+    def credential_tag_key(self) -> str:
+        """Key for the password fingerprints that tie a session to the password in force."""
+        return derive_key(self.session_secret.get_secret_value(), "staff-credential-v1")
 
     @property
     def workbook_path(self) -> Path:

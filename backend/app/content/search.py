@@ -76,39 +76,63 @@ _STOPWORDS = frozenset(
         "lanka",
     ]
 )
-# Topic words (stemmed) that should route to the authoritative policy page.
+# Topic words (after ``_stem``) that should route to the authoritative policy page.
 POLICY_TOPICS: dict[str, str] = {
     "cancel": "P02",
-    "cancellation": "P02",
     "refund": "P02",
     "deposit": "P01",
-    "payment": "P01",
     "pay": "P01",
     "balance": "P01",
-    "kid": "P03",
     "child": "P03",
-    "children": "P03",
     "infant": "P03",
     "baby": "P03",
-    "dietary": "P04",
+    "toddler": "P03",
+    "diet": "P04",
     "vegetarian": "P04",
     "vegan": "P04",
     "halal": "P04",
+    "allergy": "P04",
+    "gluten": "P04",
 }
+# Word families folded to one term in queries and sections alike, so "canceled",
+# "cancelled" and "cancellation" all meet, and "paid" finds the payment page.
+_FAMILY_PREFIXES = ("cancel", "refund", "deposit", "diet")
+_IRREGULAR = {
+    "paid": "pay",
+    "paying": "pay",
+    "payment": "pay",
+    "payable": "pay",
+    "children": "child",
+    "childrens": "child",
+    "kid": "child",
+    "kids": "child",
+    "babies": "baby",
+    "allergies": "allergy",
+    "allergic": "allergy",
+}
+# Phrases that name a topic without its usual word.
+_PHRASES = ((re.compile(r"\bmoney back\b|\breimburse"), "refund"),)
 _POLICY_BOOST = 2.5
 _K1, _B = 1.5, 0.75
 
 
 def _stem(token: str) -> str:
+    if token in _IRREGULAR:
+        return _IRREGULAR[token]
+    family = next((f for f in _FAMILY_PREFIXES if token.startswith(f)), None)
+    if family is not None:
+        return family
     if len(token) > 4 and token.endswith("ies"):
-        return token[:-3] + "y"
-    if len(token) > 4 and token.endswith("s") and not token.endswith("ss"):
-        return token[:-1]
-    return token
+        token = token[:-3] + "y"
+    elif len(token) > 4 and token.endswith("s") and not token.endswith("ss"):
+        token = token[:-1]
+    return _IRREGULAR.get(token, token)
 
 
 def tokenize(text: str) -> list[str]:
-    tokens = (_stem(t) for t in _TOKEN.findall(text.lower()))
+    lowered = text.lower()
+    tokens = [_stem(t) for t in _TOKEN.findall(lowered)]
+    tokens += [term for pattern, term in _PHRASES if pattern.search(lowered)]
     return [t for t in tokens if t not in _STOPWORDS]
 
 

@@ -52,6 +52,9 @@ class Revision(_Frozen):
     reviewed_at: datetime | None = None
     review_note: str | None = None
     restored_from: str | None = None  # set on a rollback revision
+    # The live studio revision this one was written against: None when the shipped file
+    # (or nothing, for a new page) was live. Publishing refuses if the live page changed.
+    base_revision_id: str | None = None
 
 
 class AuditEvent(_Frozen):

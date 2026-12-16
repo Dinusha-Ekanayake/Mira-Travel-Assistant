@@ -6,8 +6,9 @@ import time
 
 import pytest
 
+from app.security.ratelimit import TokenBucketLimiter, check_all
 from app.security.staff import LoginRateLimiter, StaffDirectory, make_user
-from app.security.tokens import new_visitor_id, owner_ref, sign, verify
+from app.security.tokens import derive_key, new_visitor_id, owner_ref, sign, verify
 
 SECRET = "test-secret-0123456789"
 
@@ -62,13 +63,56 @@ def test_staff_passwords() -> None:
     assert make_user("a", "agent", "pw").can_publish is False
 
 
-def test_login_rate_limit() -> None:
-    limiter = LoginRateLimiter(limit=3, window=60)
+def test_token_bucket_rate_limit() -> None:
+    limiter = TokenBucketLimiter(3, 60)
     now = time.monotonic()
     assert all(limiter.allow("1.2.3.4", now) for _ in range(3))
     assert limiter.allow("1.2.3.4", now) is False
+    assert limiter.retry_after("1.2.3.4", now) == pytest.approx(20)  # one token per 20 s
     assert limiter.allow("5.6.7.8", now) is True
     assert limiter.allow("1.2.3.4", now + 61) is True
+
+
+def test_login_limits_failures_per_username_and_per_address() -> None:
+    limiter = LoginRateLimiter(user_limit=3, user_window=300, ip_limit=5, ip_window=60)
+    now = time.monotonic()
+    for i in range(3):  # one guesser rotating addresses still hits the username limit
+        assert limiter.retry_after("agent", f"10.0.0.{i}", now) == 0
+        limiter.failed("agent", f"10.0.0.{i}", now)
+    assert limiter.retry_after("Agent ", "10.0.0.9", now) > 0  # names are normalised
+    assert limiter.retry_after("approver", "10.0.0.9", now) == 0
+    for name in ("a", "b", "c", "d", "e"):  # one address trying many usernames
+        limiter.failed(name, "192.0.2.1", now)
+    assert limiter.retry_after("approver", "192.0.2.1", now) > 0
+    assert limiter.retry_after("approver", None, now) == 0  # unknown address: username only
+
+
+def test_successful_login_clears_the_username_count() -> None:
+    limiter = LoginRateLimiter(user_limit=2, user_window=300)
+    limiter.failed("agent", None)
+    limiter.succeeded("agent")
+    limiter.failed("agent", None)
+    assert limiter.retry_after("agent", None) == 0
+
+
+def test_rate_limiter_memory_is_bounded_and_pruned() -> None:
+    limiter = TokenBucketLimiter(2, 10, max_keys=100)
+    now = 1000.0
+    for i in range(1000):
+        limiter.hit(f"k{i}", now + i * 0.001)
+    assert len(limiter) <= 100
+    limiter.hit("late", now + 100)  # every earlier bucket has refilled: swept on overflow
+    for i in range(100):
+        limiter.hit(f"n{i}", now + 100)
+    assert len(limiter) <= 100
+
+
+def test_check_all_spends_nothing_when_one_limit_refuses() -> None:
+    short, long = TokenBucketLimiter(1, 60), TokenBucketLimiter(5, 60)
+    assert check_all([(short, "v"), (long, "v")], 0) == 0
+    assert check_all([(short, "v"), (long, "v")], 0) > 0
+    assert long.retry_after("v", 0) == 0
+    assert long._level("v", 0) == pytest.approx(4)  # the refused request cost nothing
 
 
 def test_visitor_ids_are_random_and_owner_refs_one_way() -> None:
@@ -77,3 +121,48 @@ def test_visitor_ids_are_random_and_owner_refs_one_way() -> None:
     assert len(a) > 30
     assert owner_ref(a) == owner_ref(a)
     assert a not in owner_ref(a)
+
+
+@pytest.mark.parametrize("token", ["\u00e9t\u00e9.abc", "abc.\u00e9", "\u2603.\u2603"])
+def test_non_ascii_tokens_are_rejected_not_errors(token: str) -> None:
+    assert verify(token, SECRET) is None
+
+
+def test_signed_payload_with_a_bad_expiry_is_rejected() -> None:
+    token = sign({"sub": "agent"}, SECRET, ttl_seconds=60)
+    raw, _ = token.split(".")
+    import base64
+    import hashlib
+    import hmac
+    import json
+
+    body = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+    body["exp"] = "never"
+    forged = base64.urlsafe_b64encode(json.dumps(body).encode()).rstrip(b"=").decode()
+    mac = hmac.new(SECRET.encode(), forged.encode(), hashlib.sha256).digest()
+    signed = f"{forged}.{base64.urlsafe_b64encode(mac).rstrip(b'=').decode()}"
+    assert verify(signed, SECRET) is None
+
+
+def test_derived_keys_differ_per_purpose() -> None:
+    staff = derive_key(SECRET, "staff-session-v1")
+    assert staff != derive_key(SECRET, "staff-credential-v1")
+    assert staff != SECRET
+    token = sign({"sub": "agent"}, staff, ttl_seconds=60)
+    assert verify(token, SECRET) is None  # a token for one purpose never verifies as another
+
+
+def test_password_change_changes_the_credential_tag() -> None:
+    old = make_user("agent", "agent", "first password", tag_key="k")
+    assert (
+        old.credential_tag
+        == make_user("agent", "agent", "first password", tag_key="k").credential_tag
+    )
+    assert (
+        old.credential_tag
+        != make_user("agent", "agent", "second password", tag_key="k").credential_tag
+    )
+    assert (
+        old.credential_tag
+        != make_user("agent", "agent", "first password", tag_key="j").credential_tag
+    )
