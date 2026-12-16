@@ -1,10 +1,14 @@
 """Mira's traveller workflow (plan section 3).
 
 input_guard -> router -> one of: discovery | pricing | answer | planner | simple | welcome
-            -> remember -> END
+            | booking -> remember -> END
 
 Conditional edges mean each turn runs only the nodes it needs. Pricing, permissions and
 UI validation are code; the model only routes, extracts and writes grounded answers.
+A run with no new traveller message ends straight after the input guard.
+
+The graph's input schema is ``InputState`` (messages only), so the browser's AG-UI
+``state`` can never set trip details, quote references or routing flags.
 """
 
 from __future__ import annotations
@@ -25,20 +29,50 @@ from app.agent.nodes.memory import make_remember, make_welcome
 from app.agent.nodes.planner_node import make_planner
 from app.agent.nodes.pricing_node import make_pricing
 from app.agent.nodes.simple import make_simple
-from app.agent.state import MiraState, PublicState
-from app.agent.trip import next_missing
+from app.agent.state import InputState, MiraState, PublicState
+from app.agent.trip import next_missing, party_too_large, trip_fingerprint
 
 ACTION_NODES = ("discovery", "pricing", "answer", "planner", "simple", "welcome", "booking")
 _WELCOME_INTENTS = {"greeting", "unclear", "discover"}
+# Intents that ask for a (new) price even when the trip has not changed.
+_PRICE_INTENTS = {"quote", "change_details"}
+
+
+def is_retry(state: MiraState) -> bool:
+    """A turn re-run for a message whose quote or enquiry was already saved."""
+    human_id = (state.get("turn") or {}).get("human_id")
+    return bool(human_id) and human_id == state.get("effects_human_id")
+
+
+def route_after_input(state: MiraState) -> str:
+    return END if (state.get("turn") or {}).get("stale") else "router"
+
+
+def _price_or_remind(state: MiraState, intent: str | None) -> str:
+    """Price a ready trip once; later turns on the same trip get a short reply.
+
+    Re-pricing happens only when the trip changed or the traveller asked for a price
+    (a declined discount request keeps the quote it already has).
+    """
+    turn = state.get("turn") or {}
+    if trip_fingerprint(get_trip(state)) != state.get("priced_fingerprint"):
+        return "pricing"
+    if intent in _PRICE_INTENTS and not turn.get("rule_change"):
+        return "pricing"
+    return "simple"
 
 
 def route_after_router(state: MiraState) -> str:
     turn = state.get("turn") or {}
     intent = turn.get("intent")
     trip = get_trip(state)
+    if turn.get("guard") or turn.get("too_long") or turn.get("router_failure"):
+        return "simple"  # scripted reply; never a price on a guess
+    if is_retry(state):
+        return "simple"  # this message's quote or enquiry is already saved
     if intent == "book":
         return "booking"
-    if turn.get("too_long") or intent == "off_topic":
+    if intent == "off_topic":
         return "simple"
     if intent == "info":
         return "answer"
@@ -48,28 +82,32 @@ def route_after_router(state: MiraState) -> str:
         return "planner"  # asked for something we do not sell (S16)
     if state.get("returning") and intent in _WELCOME_INTENTS:
         return "welcome"  # returning visitor: greet with what Mira already knows (R2)
+    if party_too_large(trip):
+        return _price_or_remind(state, intent)  # straight to a specialist, no picker
     if intent == "greeting":
         return "discovery"
-    return "pricing" if next_missing(trip) is None else "discovery"
+    if next_missing(trip) is None:
+        return _price_or_remind(state, intent)
+    return "discovery"
 
 
 def build_graph(
     deps: GraphDeps, checkpointer: BaseCheckpointSaver[Any] | None = None
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
-    builder = StateGraph(MiraState, input_schema=MiraState, output_schema=PublicState)
+    builder = StateGraph(MiraState, input_schema=InputState, output_schema=PublicState)
     builder.add_node("input_guard", make_input_guard(deps))
     builder.add_node("router", make_router(deps))
     builder.add_node("discovery", make_discovery(deps))
     builder.add_node("pricing", make_pricing(deps))
     builder.add_node("answer", make_answer(deps))
     builder.add_node("planner", make_planner(deps))
-    builder.add_node("simple", make_simple())
+    builder.add_node("simple", make_simple(deps))
     builder.add_node("welcome", make_welcome(deps))
     builder.add_node("booking", make_booking(deps))
     builder.add_node("remember", make_remember(deps))
 
     builder.add_edge(START, "input_guard")
-    builder.add_edge("input_guard", "router")
+    builder.add_conditional_edges("input_guard", route_after_input, ["router", END])
     builder.add_conditional_edges("router", route_after_router, list(ACTION_NODES))
     for node in ACTION_NODES:
         builder.add_edge(node, "remember")

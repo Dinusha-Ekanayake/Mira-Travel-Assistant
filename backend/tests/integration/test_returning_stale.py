@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from app.agent.nodes import memory
+from app.agent import quoting
 from app.agent.router import Intent
 from app.api.main import create_app
 from app.booking.store import InMemoryQuoteStore
@@ -111,7 +111,7 @@ def test_unconfirmable_quote_is_handed_to_staff_with_a_record(
         )
 
     later = shared.app(date(2026, 12, 20))
-    monkeypatch.setattr(memory, "price_tour", unavailable)
+    monkeypatch.setattr(quoting, "price_tour", unavailable)
     reply, events = _visit(later, "Hello again", visitor)
     assert "specialist" in reply
     assert not _cards(events, "PriceBreakdown")
