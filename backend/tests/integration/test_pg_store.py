@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from app.api.main import pool_connection_kwargs
 from app.booking.pg_store import PgQuoteStore, apply_schema
 from app.pricing.engine import price_tour
 from app.pricing.models import Party, QuoteRequest, StaffQuote
@@ -26,11 +27,10 @@ pytestmark = [
 
 
 async def _with_store(fn: Any) -> Any:
-    from psycopg.rows import dict_row
     from psycopg_pool import AsyncConnectionPool
 
     pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
-        conninfo=DB_URL or "", open=False, kwargs={"autocommit": True, "row_factory": dict_row}
+        conninfo=DB_URL or "", open=False, kwargs=pool_connection_kwargs()
     )
     await pool.open(wait=True)
     try:

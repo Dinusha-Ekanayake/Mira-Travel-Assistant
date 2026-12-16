@@ -1,4 +1,4 @@
-# Mira Travel Assistant — final build plan
+# Build plan
 
 **Repository:** `Mira-Travel-Assistant`  
 **Scenario:** Mira is the traveller-facing assistant for Ceylon Compass Holidays, a fictional Sri Lankan tour operator.  

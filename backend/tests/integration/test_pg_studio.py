@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from app.api.main import pool_connection_kwargs
 from app.booking.pg_store import apply_schema
 from app.studio.models import AuditEvent, CheckReport, Revision, RevisionStatus
 from app.studio.repo import StaleRevisionError
@@ -36,13 +37,12 @@ def _rev(doc_id: str, version: int, status: RevisionStatus) -> Revision:
 
 
 async def _scenario() -> None:
-    from psycopg.rows import dict_row
     from psycopg_pool import AsyncConnectionPool
 
     from app.studio.pg_repo import PgStudioRepo
 
     pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
-        conninfo=DB_URL or "", open=False, kwargs={"autocommit": True, "row_factory": dict_row}
+        conninfo=DB_URL or "", open=False, kwargs=pool_connection_kwargs()
     )
     await pool.open(wait=True)
     try:

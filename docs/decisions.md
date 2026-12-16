@@ -1,4 +1,4 @@
-# Mira Travel Assistant — implementation decisions
+# Design decisions
 
 Companion to `docs/plan.md`. These decisions document how to handle the supplied files and turn them into reproducible tests.
 

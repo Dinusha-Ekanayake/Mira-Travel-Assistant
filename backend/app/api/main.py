@@ -71,7 +71,6 @@ def build_pool(settings: Settings) -> Any | None:
     if settings.database_url is None:
         logger.warning("MIRA_DATABASE_URL not set: conversation state is in-process only")
         return None
-    from psycopg.rows import dict_row
     from psycopg_pool import AsyncConnectionPool
 
     pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
@@ -79,9 +78,16 @@ def build_pool(settings: Settings) -> Any | None:
         open=False,
         min_size=1,
         max_size=10,
-        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        kwargs=pool_connection_kwargs(),
     )
     return pool
+
+
+def pool_connection_kwargs() -> dict[str, Any]:
+    """Connection settings for the app pool, shared with the PostgreSQL integration tests."""
+    from psycopg.rows import dict_row
+
+    return {"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row}
 
 
 def load_pricing(settings: Settings) -> tuple[RateBook, RateSettings | None]:

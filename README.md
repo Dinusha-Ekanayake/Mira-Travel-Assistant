@@ -1,84 +1,116 @@
-# Mira: Ceylon Compass Holidays travel assistant
+<div align="center">
 
-Mira helps travellers find a Sri Lanka tour, answers questions from the company's own
-pages, and prices trips exactly from the rate workbook. When a price cannot be given
-safely, Mira hands the trip to a specialist with a private, flagged enquiry. Staff work
-the enquiry queue, see cost and margin, and publish page changes through an approval
-workflow.
+# Mira
 
-Detailed plan: [docs/plan.md](docs/plan.md) · Decisions and trade-offs:
-[docs/decisions.md](docs/decisions.md) · Build log: [docs/devlog.md](docs/devlog.md) ·
-Worked quotes: [docs/worked-quotes.md](docs/worked-quotes.md)
+**The travel assistant for Ceylon Compass Holidays**
 
-## What it does
+Finds the right Sri Lanka tour, answers from the company's own pages, and prices trips
+exactly from the rate workbook, or hands them to a specialist when it cannot.
 
-| Area | What you get |
+[![CI](https://github.com/Dinusha-Ekanayake/Mira-Travel-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/Dinusha-Ekanayake/Mira-Travel-Assistant/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
+![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
+![LangGraph](https://img.shields.io/badge/LangGraph-agent-1C3C3C)
+
+[Features](#features) · [Quick start](#quick-start) · [Architecture](#architecture) ·
+[Testing](#testing-and-evaluation) · [Documentation](#documentation)
+
+</div>
+
+---
+
+## Overview
+
+Mira is a full-stack generative AI assistant for a Sri Lankan tour operator. Travellers
+chat with it to discover tours, get grounded answers with citations, receive exact quotes,
+and book with a mock checkout. Staff work an enquiry queue with cost and margin, and
+publish website content through an approval workflow.
+
+Three principles shape the design:
+
+- **The model never prices.** It routes each turn and writes text. Every price comes from
+  one deterministic, audited function that records the workbook cell behind each number.
+- **Unsafe quotes become enquiries.** Missing, expired, ambiguous or unsupported rates
+  never produce a price. Mira opens a flagged enquiry for a specialist instead.
+- **Privacy by default.** The browser never reaches the API directly, traces hold no
+  personal data, and personalisation is off until the traveller opts in.
+
+## Features
+
+| Area | Capability |
 |---|---|
-| R1 discovery | Guided questions, at most what is missing; ambiguous dates are confirmed before pricing. |
-| R2 returning visitors | Same-browser return via a signed cookie. Saved quotes are re-checked against today's rates and labelled if they changed; passed dates and unconfirmable quotes are handled. |
-| R3 UI | Typed A2UI cards (tour, party picker, price, booking form, hand-off, sources), validated on the server and again in the browser. Recovers from dropped streams. WCAG 2.2 AA scan passes. |
-| R4 grounded answers | Answers cite page sections; newer policy pages override older tour copy; injected or hidden page text is removed before indexing. |
-| R5 quotes | Deterministic pricing from the workbook (S02 = **$315**, deposit $315). Every quote is saved with cost, gross profit and the cell each number came from. |
-| R6 missing rates | Missing, expired, ambiguous or unsupported rates never produce a price; a flagged enquiry records the reason. |
-| R7 staff | Signed-in staff see enquiries, quote detail with cost and margin, notes, status and trace links. |
-| R8 content studio | Draft, automated checks, approval pause, publish by an approver (never their own draft), rollback, and live reindex. Approval never adds rates. |
-| Booking | Mock checkout with test cards: approve, decline, booking failure with safe retry (no double charge). |
-| Bonus | Mira MCP server (search, quote, enquiry), and consent-aware suggestions. |
+| **Discovery** (R1) | Guided questions that ask only for what is missing. Ambiguous dates are confirmed before pricing. |
+| **Returning visitors** (R2) | Same-browser return through a signed cookie. Saved quotes are re-checked against current rates and labelled when they change. |
+| **Generative UI** (R3) | Typed A2UI cards for tours, party size, prices, booking, hand-off and sources, validated on the server and again in the browser. Recovers from dropped streams and passes a WCAG 2.2 AA scan. |
+| **Grounded answers** (R4) | Answers cite page sections. Newer policy pages override older tour copy, and hidden or injected page text is removed before indexing. |
+| **Exact quotes** (R5) | Deterministic pricing from the workbook (S02 is **$315**, deposit $315). Each quote stores cost, gross profit and the source cell of every figure. |
+| **Safe hand-off** (R6) | Rates that cannot be trusted never produce a price. A flagged enquiry records the reason. |
+| **Staff console** (R7) | Signed-in staff see enquiries, quote detail with cost and margin, notes, status and trace links. |
+| **Content studio** (R8) | Draft, automated checks, approval pause, publish by a second person, rollback and live reindex. Approval never adds rates. |
+| **Booking** | Mock checkout with test cards: approval, decline, and booking failure with a safe retry that never charges twice. |
+| **MCP server** (bonus) | Search, quote and enquiry tools for MCP clients, with price parity to the website. |
+| **Personalisation** (bonus) | Consent-aware suggestions after a quote, labelled by the basis used. |
 
-## Run it
+## Tech stack
 
-Prerequisites: Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 22, and an
-[OpenRouter](https://openrouter.ai) key with credit. Docker is optional.
+| Layer | Technology |
+|---|---|
+| Web | Next.js 16, React 19, CopilotKit v2 with A2UI, Tailwind CSS 4, Zod |
+| API and agent | FastAPI, LangGraph, AG-UI, Pydantic 2 |
+| Models | Claude through OpenRouter, or the Anthropic API directly |
+| Data | PostgreSQL 17 (quotes, enquiries, bookings, studio revisions, checkpoints) |
+| Observability | Self-hosted Langfuse with redacted spans |
+| Tooling | uv, Ruff, mypy (strict), pytest, Hypothesis, ESLint, Playwright, axe-core |
+| Delivery | Docker Compose, GitHub Actions, Dependabot |
 
-```bash
-python scripts/bootstrap_env.py        # once: writes local secrets into .env (never prints them)
-# then add OPENROUTER_API_KEY=... to .env
-```
+## Quick start
 
-**Local (no Docker):**
+### Prerequisites
 
-```bash
-cd backend && uv sync
-MIRA_TRACING=false uv run uvicorn app.api.main:create_app --factory --port 8123
+- Python 3.12 and [uv](https://docs.astral.sh/uv/)
+- Node.js 22
+- An [OpenRouter](https://openrouter.ai) key with credit (or an Anthropic API key) for chat
+- Docker, optional, for the full stack
 
-cd web && npm install
-npm run dev                            # http://localhost:3100   staff: http://localhost:3100/staff
-```
-
-Without `MIRA_DATABASE_URL` everything is kept in memory. Staff sign in as `agent` or
-`approver` with the passwords `bootstrap_env.py` wrote to `.env`.
-
-**Docker (database and tracing included):**
-
-```bash
-docker compose up --build              # web :3100, API :8123, Langfuse traces :3200
-COMPOSE_PROFILES= docker compose up --build   # without tracing
-```
-
-**MCP server** (stdio; inspect it with MCP Inspector):
+### 1. Configure
 
 ```bash
-npx @modelcontextprotocol/inspector uv --directory backend run python -m app.mira_mcp
+python3 scripts/bootstrap_env.py     # writes local secrets to .env; never prints or overwrites them
 ```
 
-## Checks and evaluation
+Then add `OPENROUTER_API_KEY=...` to `.env`. Every setting is described in
+[docs/configuration.md](docs/configuration.md).
+
+### 2a. Run with Docker (database and tracing included)
 
 ```bash
-cd backend
-uv run ruff check . && uv run mypy app && uv run pytest -q     # 348 passed, 2 need a database
-uv run python -m app.evals run                                  # the full suite, 3 runs per chat case
-uv run python -m app.evals run --no-judge --runs 1              # quick, cheaper
-cd ../web && npx tsc --noEmit && npx eslint . && npx playwright test   # needs both servers running
+docker compose up --build                     # everything, with Langfuse tracing
+COMPOSE_PROFILES= docker compose up --build   # lighter: no tracing services
 ```
 
-The suite has **88 cases**: the 17 supplied, unchanged, plus 71 added. 50 are
-conversations played through the real agent. 33 are backed by pytest tests and 2 by
-browser tests. 3 are planned. Prices, hand-offs, citations and leaks are checked in
-code. A judge model scores only behaviour, against the frozen
-[evals/rubric.md](evals/rubric.md). Reports are written to `reports/`. They include
-pass rates per requirement, repeat stability, quote accuracy, invented-price and
-hand-off metrics, spend per route from metered tokens, and infrastructure errors
-counted separately.
+### 2b. Run locally
+
+```bash
+make setup     # install backend and web dependencies from the lock files
+make api       # API on :8123 (in memory unless MIRA_DATABASE_URL is set)
+make web       # web app on :3100, in a second terminal
+```
+
+| Service | Address |
+|---|---|
+| Traveller chat | http://localhost:3100 |
+| Staff console | http://localhost:3100/staff |
+| API health | http://localhost:8123/health |
+| Langfuse traces | http://localhost:3200 (Docker, tracing profile) |
+
+Staff sign in as `agent` (enquiry queue) or `approver` (can also publish content), with the
+passwords that `bootstrap_env.py` wrote to `.env`.
+
+### MCP server
+
+```bash
+make mcp   # opens the stdio server in MCP Inspector
+```
 
 ## Architecture
 
@@ -94,40 +126,109 @@ flowchart LR
     API -.redacted spans.-> Trace[Langfuse]
 ```
 
-- **The model never prices.** It routes the turn and writes text. Prices come from one
-  deterministic function, and cards are built and validated by backend code.
-- **The browser never reaches the API.** The Next server forwards requests with an
-  internal token and a verified visitor id.
-- **Staff routes need two things.** A signed HttpOnly session, plus a CSRF header on
+- **Trust boundary.** Only the Next.js server talks to the API, using an internal token and
+  a verified visitor id. Staff routes need a signed HttpOnly session plus a CSRF header on
   every write.
-- **Traces hold no personal data.** They record source ids, rate cells and timing, but
-  never contact details, raw chats or notes. A test checks this with synthetic data.
+- **Agent graph.** Each turn passes an input guard and a router, then one action node
+  (discovery, pricing, answer, planner, booking and others), then a memory step.
+- **Backend-built UI.** Cards are built and validated by backend code and streamed as tool
+  results. The model is never given a render tool.
+- **Read-only dataset.** The supplied content and workbook are mounted read-only and stay
+  byte-for-byte identical. Studio edits live in the database as an overlay.
+
+The full walkthrough is in [docs/architecture.md](docs/architecture.md).
+
+### Repository layout
+
+```text
+backend/        FastAPI API, LangGraph agent, pricing engine, MCP server, evaluation harness
+  app/          application packages (agent, pricing, rates, content, studio, booking, ...)
+  tests/        unit and integration tests (pytest)
+web/            Next.js traveller chat and staff console
+  e2e/          Playwright browser journeys and accessibility checks
+docs/           plan, decisions, architecture, configuration, testing, deployment, devlog
+evals/          evaluation cases, frozen judge rubric and model tariff
+infra/          self-hosted Langfuse stack
+scripts/        local secret bootstrap
+GenAI-Intern-Take-Home-Assignment/   the supplied dataset (never modified)
+```
+
+## Testing and evaluation
+
+```bash
+make check     # everything CI runs: lint, formatting, strict types, tests, web build
+make test      # backend tests with a coverage report
+```
+
+- **350 backend tests** (273 unit, 77 integration) with 82% branch-aware coverage. Tests
+  never call a model: the agent runs against a scripted fake, so results are deterministic
+  and free.
+- **PostgreSQL tests** run when `MIRA_TEST_DATABASE_URL` is set, as they are in CI.
+- **Browser journeys** (Playwright on desktop and mobile, with axe-core accessibility
+  scans) need both servers and a model key: `make e2e`.
+- **Evaluation suite** of 88 cases, the 17 supplied plus 71 added. Prices, hand-offs,
+  citations and leaks are checked in code, and a judge model scores behaviour against the
+  frozen [rubric](evals/rubric.md).
+
+```bash
+cd backend
+uv run python -m app.evals run                       # full suite, 3 runs per chat case
+uv run python -m app.evals run --no-judge --runs 1   # quick and cheaper
+```
+
+Details are in [docs/testing.md](docs/testing.md).
+
+## Continuous integration
+
+Every push and pull request runs [`ci.yml`](.github/workflows/ci.yml):
+
+| Job | Checks |
+|---|---|
+| Backend | Ruff lint and format, strict mypy, pytest with coverage against PostgreSQL 17 |
+| Web | ESLint, TypeScript, production build |
+| Docker | Builds the API and web images |
+
+Browser journeys call the model and spend credit, so [`e2e.yml`](.github/workflows/e2e.yml)
+runs only when started by hand, with `OPENROUTER_API_KEY` set as a repository secret.
+Dependabot keeps Python, npm, Actions and Docker dependencies current.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [Architecture](docs/architecture.md) | Components, request flow, agent graph, data and trust boundaries |
+| [Configuration](docs/configuration.md) | Every environment variable and its default |
+| [Testing](docs/testing.md) | Test layout, running checks, PostgreSQL and browser tests, evaluation |
+| [Deployment](docs/deployment.md) | Docker Compose, production settings and hardening checklist |
+| [Build plan](docs/plan.md) | Scope, stages and acceptance criteria |
+| [Decisions](docs/decisions.md) | Design decisions and trade-offs, each tied to a regression test |
+| [Worked quotes](docs/worked-quotes.md) | Hand calculations that check the pricing engine |
+| [Development log](docs/devlog.md) | Dated record of what was built and how it was verified |
+| [Security](SECURITY.md) | Security model and how to report a problem |
 
 ## Known judgments
 
-- **Booking limit:** the booking limit counts everyone, including infants. The workbook
-  counts adults and children aged 2–11 for the rated group size, with infants excluded
+- **Booking limit.** The booking limit counts everyone, including infants. The workbook
+  counts adults and children aged 2 to 11 for the rated group size, with infants excluded
   from vehicle sizing and cost.
-- **Q-1043:** this sample quote in the dataset is wrong. It is kept as a regression
+- **Q-1043.** This sample quote in the dataset is wrong. It is kept as a regression
   fixture, not a target.
-- **Currency:** traveller prices are in USD (international travellers, and the brief's
-  expected quotes). Costs stay in LKR, and staff see Sri Lanka time.
+- **Currency.** Traveller prices are in USD, for international travellers and the brief's
+  expected quotes. Costs stay in LKR, and staff see Sri Lanka time.
 
 ## Known limitations
 
-- **Evaluation baseline:** the full three-run baseline and judge calibration need
-  OpenRouter credit and 10–40 human labels. The current account returns `402`, so
+- **Evaluation baseline.** The full three-run baseline and judge calibration need
+  OpenRouter credit and 10 to 40 human labels. The current account returns `402`, so
   results so far come from code-checked and test-backed cases.
-- **Planned bonuses:** model-routing comparison (ROUTE-SIMPLE, ROUTE-COMPLEX) and the
-  Jev experiment are not run yet. Jev stays off by default.
-- **Docker:** there is no `docker compose run eval` service; run the suite with `uv` as
-  shown above. The PostgreSQL store tests need `MIRA_TEST_DATABASE_URL`.
-- **Payments and contact:** payments are simulated with test cards, and there is no
-  outbound email. Enquiries and bookings come back to staff through the console.
-- **MCP:** the server runs over stdio for local clients only. A network transport would
-  need client authentication first.
-  Its `confirm` flag is set by the client's model, so it is a safeguard, not proof of
-  consent; writes are rate-limited per client.
+- **Planned bonuses.** The model-routing comparison (ROUTE-SIMPLE, ROUTE-COMPLEX) and the
+  Jev experiment have not been run yet. Jev stays off by default.
+- **Payments and contact.** Payments are simulated with test cards, and there is no
+  outbound email. Enquiries and bookings reach staff through the console.
+- **MCP transport.** The server runs over stdio for local clients only. A network
+  transport would need client authentication first. Its `confirm` flag is set by the
+  client's model, so it is a safeguard rather than proof of consent, and writes are
+  rate-limited per client.
 
 ## AI tools and external code
 
