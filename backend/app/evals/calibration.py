@@ -69,6 +69,13 @@ def calibrate(labels_path: Path) -> str:
     if not labelled:
         return f"No human labels yet in {labels_path} ({len(rows)} rows to label)."
     usable = [r for r in labelled if r["judge_verdict"] in {"pass", "fail"}]
+    if not usable:
+        # Every labelled row has a judge error: there is nothing to compare (and dividing
+        # by zero pairs below would crash the command).
+        return (
+            f"Labelled rows: {len(labelled)} of {len(rows)} (usable 0): every labelled row "
+            "has a judge error, so agreement cannot be measured."
+        )
     pairs = [(r["human_label"], r["judge_verdict"]) for r in usable]
     agree = sum(a == b for a, b in pairs)
     kappa = cohen_kappa(pairs)
