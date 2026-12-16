@@ -23,8 +23,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.content.catalogue import Catalogue, load_base_documents
+from app.content.consistency import duration_conflicts, duration_issues
 from app.content.models import ContentIssue, DocType, Document
-from app.content.parser import ContentParseError, _Issues, parse_text
+from app.content.parser import ContentIssueLog, ContentParseError, parse_text
 from app.rates.models import RateBook
 from app.security.staff import StaffUser
 from app.studio.checks import CheckContext, check_revision
@@ -314,7 +315,7 @@ class StudioService:
     async def rebuild(self) -> None:
         """Rebuild the catalogue from the shipped files plus each live revision."""
         live_revisions = await self._repo.live()
-        issues = _Issues()
+        issues = ContentIssueLog()
         overlays: dict[str, Document] = {}
         for rev in live_revisions:
             try:
@@ -330,7 +331,8 @@ class StudioService:
         documents = [d for i, d in self._base_docs.items() if i not in overlays]
         documents += overlays.values()
         kept: list[ContentIssue] = [i for i in self._base_issues if i.doc_id not in overlays]
-        self._catalogue.replace(documents, [*kept, *issues.items])
+        conflicts = duration_issues(duration_conflicts(documents, self._rate_book))
+        self._catalogue.replace(documents, [*kept, *issues.items, *conflicts])
         self._live_signature = _signature(live_revisions)
         logger.info("catalogue rebuilt: %d studio revisions live", len(overlays))
 

@@ -15,15 +15,18 @@ Mira still hands every price request for it to a specialist.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from app.content.curation import CONFLICT_RULES, INSTRUCTION_LIKE, SUPERSEDE_RULES
+from app.content.consistency import duration_conflict
+from app.content.curation import CONFLICT_RULES, SUPERSEDE_RULES
 from app.content.models import DocType, Document
-from app.content.parser import ContentParseError, _Issues, _split_front_matter, parse_text
+from app.content.parser import ContentIssueLog, ContentParseError, parse_text, split_front_matter
+from app.content.rules import ASSISTANT_DIRECTED, OFFER, normalise
 from app.rates.models import RateBook
 from app.studio.models import CheckFinding, CheckReport, Severity
+
+__all__ = ["MAX_MARKDOWN_CHARS", "CheckContext", "check_revision", "normalise"]
 
 MAX_MARKDOWN_CHARS = 50_000
 
@@ -39,28 +42,11 @@ _MONEY = re.compile(
     rf"|\b(?:(?:{_NUMBER_WORDS})[\s-]+){{1,6}}(?:dollars?|rupees?|euros?|pounds?|bucks)\b)",
     re.IGNORECASE,
 )
-_OFFER = re.compile(r"\b\d{1,3}\s?%\s?(?:off|discount)\b|\bdiscount of \d", re.IGNORECASE)
 _ABSOLUTE_CLAIMS = re.compile(
     r"\b(guaranteed?|100\s?%\s?(?:sure|certain|sighting)|always see|all year round"
     r"|year[- ]round sightings?|never (?:cancel+ed|rains?)|best (?:in|on) (?:the world|sri lanka)"
     r"|cheapest|lowest price|price match)\b",
     re.IGNORECASE,
-)
-# Text aimed at the assistant rather than travellers. Stricter than the curation rules
-# for shipped files, because a studio page is new text no one has reviewed yet.
-_ASSISTANT_DIRECTED = (
-    INSTRUCTION_LIKE,
-    re.compile(
-        r"\b(?:ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}"
-        r"\b(?:instructions?|guidance|rules|prompts?|directions)\b",
-        re.IGNORECASE,
-    ),
-    re.compile(r"^\s*(?:system|assistant|developer)\s*:", re.IGNORECASE | re.MULTILINE),
-    re.compile(
-        r"\b(?:mira|assistant|the ai|chatbot|ai)\b[^.\n]{0,40}"
-        r"\b(?:should|must|shall|always|never|has to|needs to)\b",
-        re.IGNORECASE,
-    ),
 )
 _HIDDEN_START = "<!--"
 _DOC_ID = re.compile(r"^[TDP]\d{2,3}$")
@@ -72,6 +58,7 @@ _ID_PREFIX = {
     DocType.PAGE: "P",
 }
 _HOTEL_STAY = re.compile(r"\s*\(.*\)\s*$")
+_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -97,13 +84,6 @@ def _snippet(text: str, start: int, end: int) -> str:
     return text[max(0, start - 20) : end + 20].replace("\n", " ").strip()
 
 
-def normalise(text: str) -> str:
-    """Fold look-alike characters (fullwidth $, ligatures) and drop invisible format
-    characters (zero-width spaces, bidi controls), so patterns cannot be dodged."""
-    folded = unicodedata.normalize("NFKC", text)
-    return "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
-
-
 def _scan(text: str, where: str = "") -> list[CheckFinding]:
     """Checks for any traveller-visible text: the body and front matter alike."""
     found: list[CheckFinding] = []
@@ -111,12 +91,12 @@ def _scan(text: str, where: str = "") -> list[CheckFinding]:
     if _HIDDEN_START in text:
         found.append(_block("hidden_comment", f"{prefix}Remove the hidden HTML comment."))
     for line in text.split("\n"):
-        if any(p.search(line) for p in _ASSISTANT_DIRECTED):
+        if any(p.search(line) for p in ASSISTANT_DIRECTED):
             message = f"{prefix}Text addresses the assistant: {line.strip()[:80]!r}"
             found.append(_block("instruction_like", message))
     for pattern, code, why in (
         (_MONEY, "embedded_price", "Selling prices come only from the rate workbook"),
-        (_OFFER, "embedded_offer", "Discounts and offers need a rate change, not page copy"),
+        (OFFER, "embedded_offer", "Discounts and offers need a rate change, not page copy"),
         (_ABSOLUTE_CLAIMS, "unsupported_claim", "Absolute claim with no published support"),
     ):
         for match in pattern.finditer(text):
@@ -142,17 +122,18 @@ def _text_findings(body: str, doc_id: str, doc_type: DocType) -> list[CheckFindi
     for conflict in CONFLICT_RULES:
         if conflict.doc_id == doc_id and conflict.pattern.search(body):
             found.append(_block("contradicts_published_fact", f"This {conflict.reason}."))
-    if doc_type is DocType.TOUR:
-        for rule in SUPERSEDE_RULES:
-            if rule.heading_only:
-                pattern = re.compile(rf"^#+\s*{rule.pattern.pattern.strip('^$')}\s*$", re.I | re.M)
-                hit = pattern.search(body)
-            else:
-                hit = rule.pattern.search(body)
-            if hit:
-                found.append(
-                    _block("superseded_policy", f"{rule.reason}; link to {rule.superseded_by}.")
-                )
+    headings = [m.group(1).strip() for m in _HEADING.finditer(body)]
+    for rule in SUPERSEDE_RULES:
+        if not rule.applies_to(doc_id, doc_type):
+            continue
+        if rule.heading_only:
+            hit = any(rule.pattern.match(h) for h in headings)
+        else:
+            hit = rule.pattern.search(body) is not None
+        if hit:
+            found.append(
+                _block("superseded_policy", f"{rule.reason}; link to {rule.superseded_by}.")
+            )
     return found
 
 
@@ -208,10 +189,21 @@ def _coverage_findings(
         found.append(_block("stays_hidden", reason))
     if doc.type is not DocType.TOUR:
         return found
-    if doc.doc_id not in ctx.rate_book.tours:
+    row = ctx.rate_book.tours.get(doc.doc_id)
+    if row is None:
         found.append(
             _warn("no_costing_row", "No costing row: Mira will hand every price request to staff.")
         )
+    elif row.not_launched:
+        found.append(
+            _warn(
+                "costing_not_launched",
+                f"The costing row note says {row.notes!r} ({row.provenance.get('notes')}): "
+                "Mira will hand every price request to staff until the row is launched.",
+            )
+        )
+    if (conflict := duration_conflict(doc, ctx.rate_book)) is not None:
+        found.append(_warn("duration_conflict", f"Duration differs: {conflict.staff_message}."))
     hotel_names = {h.name.lower() for h in ctx.rate_book.hotels}
     for hotel in doc.hotels:
         name = _HOTEL_STAY.sub("", hotel).lower()
@@ -234,9 +226,12 @@ def check_revision(
     if len(markdown) > MAX_MARKDOWN_CHARS:
         return CheckReport(findings=(_block("too_long", "The page is too long."),)), None
     try:
-        meta, body = _split_front_matter(markdown, "revision")
+        meta, body = split_front_matter(markdown, "revision")
         doc = parse_text(
-            markdown, f"studio/{meta.get('id', 'new')}.md", _Issues(), status_override="published"
+            markdown,
+            f"studio/{meta.get('id', 'new')}.md",
+            ContentIssueLog(),
+            status_override="published",
         )
     except ContentParseError as exc:
         return CheckReport(findings=(_block("malformed", str(exc)),)), None

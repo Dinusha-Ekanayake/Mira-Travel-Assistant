@@ -11,10 +11,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from app.content.consistency import DurationConflict, duration_conflicts, duration_issues
 from app.content.models import ContentIssue, DocType, Document, SearchHit, Section
-from app.content.parser import ContentParseError, _Issues, parse_document
+from app.content.parser import ContentIssueLog, ContentParseError, parse_document
 from app.content.search import SectionIndex
+
+if TYPE_CHECKING:
+    from app.rates.models import RateBook
 
 CONTENT_FOLDERS = ("tours", "destinations", "policies")
 
@@ -86,9 +91,20 @@ class Catalogue:
     ) -> list[SearchHit]:
         return self._state.index.search(query, limit=limit, include_anecdotes=include_anecdotes)
 
+    def duration_conflicts(self, rate_book: RateBook) -> dict[str, DurationConflict]:
+        """Public tour pages whose duration disagrees with the workbook, by tour id.
+
+        Computed on the live snapshot, so a studio edit that fixes a page clears it.
+        """
+        return duration_conflicts(self._state.documents.values(), rate_book)
+
+    def duration_conflict(self, tour_id: str, rate_book: RateBook) -> DurationConflict | None:
+        """The known duration conflict for one public tour (for the agent to flag), or None."""
+        return self.duration_conflicts(rate_book).get(tour_id)
+
 
 def load_base_documents(content_root: Path) -> tuple[list[Document], list[ContentIssue]]:
-    issues = _Issues()
+    issues = ContentIssueLog()
     documents = []
     for folder in CONTENT_FOLDERS:
         for path in sorted((content_root / folder).glob("*.md")):
@@ -96,6 +112,9 @@ def load_base_documents(content_root: Path) -> tuple[list[Document], list[Conten
     return documents, issues.items
 
 
-def load_catalogue(content_root: Path) -> Catalogue:
+def load_catalogue(content_root: Path, rate_book: RateBook | None = None) -> Catalogue:
+    """Load the shipped content. With a rate book, page/workbook conflicts are reported too."""
     documents, issues = load_base_documents(content_root)
+    if rate_book is not None:
+        issues = [*issues, *duration_issues(duration_conflicts(documents, rate_book))]
     return Catalogue(documents, issues)
