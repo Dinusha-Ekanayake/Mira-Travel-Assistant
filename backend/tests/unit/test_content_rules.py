@@ -87,6 +87,18 @@ def test_unsafe_front_matter_fields_are_dropped() -> None:
     }
 
 
+def test_front_matter_list_entries_report_the_rule_that_removed_them() -> None:
+    """A superseded claim in a list field is not mislabelled as an offer or an instruction."""
+    markdown = _page("Lovely beaches.\n", doc_type="tour", doc_id="T20").replace(
+        'last_updated: "2026-11-20"',
+        'last_updated: "2026-11-20"\nhotels: ["Hotel Suisse", "Kids under 12 stay free"]',
+    )
+    doc, issues = _parse(markdown)
+    assert doc.hotels == ("Hotel Suisse",)
+    assert _codes(issues) == [ContentIssueCode.SUPERSEDED_TEXT_REMOVED]
+    assert "front matter hotels entry removed" in issues.items[0].message
+
+
 @pytest.mark.parametrize("doc_type", ["destination", "faq", "page", "tour"])
 def test_kids_stay_free_is_removed_from_every_document_type(doc_type: str) -> None:
     doc_id = "T20" if doc_type == "tour" else "P20" if doc_type != "destination" else "D20"

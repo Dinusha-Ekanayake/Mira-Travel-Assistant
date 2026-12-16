@@ -176,16 +176,13 @@ def _clean_front_matter(
             cleaned[key] = None
     for key in _LIST_FIELDS:
         values = meta.get(key) or []
-        safe = [v for v in values if _line_problem(v, doc_id, doc_type) is None]
+        safe = []
         for value in values:
-            if value not in safe:
-                issues.add(
-                    ContentIssueCode.INSTRUCTION_LIKE_TEXT_REMOVED
-                    if addresses_assistant(normalise(value))
-                    else ContentIssueCode.OFFER_REMOVED,
-                    doc_id,
-                    f"front matter {key} entry removed: {value.strip()[:80]!r}",
-                )
+            if (problem := _line_problem(value, doc_id, doc_type)) is None:
+                safe.append(value)
+                continue
+            code, why = problem
+            issues.add(code, doc_id, f"front matter {key} entry removed ({why}): {value[:80]!r}")
         if len(safe) != len(values):
             cleaned[key] = safe
     return cleaned, exclusion
