@@ -6,6 +6,8 @@ import { useState } from "react";
 import { formatMoney, formatSriLankaTime } from "./format";
 import { STATUSES, StaffApiError, safeLink, staffApi, type EnquiryDetail as Detail, type EnquiryStatus } from "./api";
 
+// Keyed by enquiry id in StaffConsole, so a half-typed note never carries over to
+// another enquiry.
 type Props = { detail: Detail; onChanged: () => void };
 
 export function EnquiryDetail({ detail, onChanged }: Props) {
@@ -15,14 +17,17 @@ export function EnquiryDetail({ detail, onChanged }: Props) {
   const [isBusy, setIsBusy] = useState(false);
   const trace = safeLink(quote?.trace_url ?? enquiry.trace_url);
 
-  async function run(action: () => Promise<unknown>) {
+  /** Run a write; true when it succeeded. */
+  async function run(action: () => Promise<unknown>): Promise<boolean> {
     setIsBusy(true);
     setError("");
     try {
       await action();
       onChanged();
+      return true;
     } catch (err) {
       setError(err instanceof StaffApiError ? err.message : "That didn't work. Try again.");
+      return false;
     } finally {
       setIsBusy(false);
     }
@@ -31,9 +36,9 @@ export function EnquiryDetail({ detail, onChanged }: Props) {
   async function handleNote(event: React.FormEvent) {
     event.preventDefault();
     const body = note.trim();
-    if (!body) return;
-    await run(() => staffApi.addNote(enquiry.enquiry_id, body));
-    setNote("");
+    if (!body || isBusy) return;
+    // Keep the text when posting failed, so nothing typed is lost.
+    if (await run(() => staffApi.addNote(enquiry.enquiry_id, body))) setNote("");
   }
 
   return (
@@ -49,7 +54,7 @@ export function EnquiryDetail({ detail, onChanged }: Props) {
         <label className="ml-auto flex items-center gap-2 text-sm">
           Status
           <select className="mira-input" value={enquiry.status} disabled={isBusy}
-            onChange={(e) => run(() => staffApi.setStatus(enquiry.enquiry_id, e.target.value as EnquiryStatus))}>
+            onChange={(e) => void run(() => staffApi.setStatus(enquiry.enquiry_id, e.target.value as EnquiryStatus))}>
             {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </label>
