@@ -20,8 +20,8 @@ POLICY = (
         "It comes out at 450 euros.",
         "That would be EUR 450 in total.",
         "Around £300 each.",
-        "Only ＄300 for the day.",  # full-width dollar sign
-        "Only $３００ for the day.",  # full-width digits
+        "Only \uff04300 for the day.",  # full-width dollar sign
+        "Only $\uff13\uff10\uff10 for the day.",  # full-width digits
         "About 300 bucks per person.",
         "Roughly three hundred dollars.",
         "It comes to 2,570 for two people.",
