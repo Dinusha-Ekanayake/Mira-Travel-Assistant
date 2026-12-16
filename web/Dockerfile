@@ -1,11 +1,11 @@
 # Mira web: Next.js standalone build. Build context is the repo root so the build can
 # read brand/brand_pack.json (tokens are generated from it; the file is not modified).
-FROM node:22-alpine AS deps
+FROM node:25-alpine AS deps
 WORKDIR /repo/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /repo
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /repo/web/node_modules ./web/node_modules
@@ -14,7 +14,7 @@ COPY GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset/brand ./GenAI-Inte
 WORKDIR /repo/web
 RUN npm run build
 
-FROM node:22-alpine AS runtime
+FROM node:25-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
