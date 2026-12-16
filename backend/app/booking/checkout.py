@@ -6,6 +6,8 @@ No card details are collected: the traveller picks a test outcome. Rules enforce
   quote is saved and the traveller must confirm it;
 - every attempt has an idempotency key; repeating a key returns the same result, and a
   quote that is already booked is never charged or booked again;
+- a quote has at most one open (pending or paid) payment: a request with any key
+  resumes that attempt instead of charging again (contract with the web client);
 - "paid but booking failed" is retried by re-running only the booking step.
 Contact details are stored with the checkout for staff and never logged or traced.
 """
@@ -30,6 +32,9 @@ from app.pricing.models import StaffQuote
 from app.rates.models import RateBook, RateSettings
 
 SYSTEM_ACTOR = "checkout"
+# How many lost compare-and-set races one request tolerates before giving up (each lost
+# race means another request moved the attempt on, so a handful is plenty).
+MAX_STATE_RACES = 6
 logger = logging.getLogger("mira.checkout")
 
 PaymentMethod = Literal["test-approve", "test-decline", "test-booking-fails"]
@@ -96,11 +101,45 @@ class CheckoutAttempt:
 
 
 class CheckoutRepo(Protocol):
+    """Checkout attempts. Two invariants hold even under concurrent requests:
+    an idempotency key names one attempt, and a quote has at most one open (pending or
+    paid) attempt. State changes are compare-and-set, so only one request can take the
+    payment or confirm the booking for an attempt.
+    """
+
     async def by_key(self, key: str) -> CheckoutAttempt | None: ...
+
+    async def get(self, checkout_id: str) -> CheckoutAttempt | None: ...
 
     async def confirmed_for_quote(self, quote_id: str) -> CheckoutAttempt | None: ...
 
-    async def save(self, attempt: CheckoutAttempt, contact: Contact | None = None) -> None: ...
+    async def open_attempt_for_quote(self, quote_id: str) -> CheckoutAttempt | None:
+        """The quote's pending or paid attempt, if any (there is at most one)."""
+        ...
+
+    async def create(self, attempt: CheckoutAttempt, contact: Contact) -> CheckoutAttempt:
+        """Store a new attempt, or return the attempt that already holds its idempotency
+        key or its quote's open slot (which may belong to another key)."""
+        ...
+
+    async def update(
+        self, attempt: CheckoutAttempt, *, expected: CheckoutAttempt
+    ) -> CheckoutAttempt | None:
+        """Write ``attempt`` only if the stored row still matches ``expected``'s states
+        and booking count; None when another request changed it first."""
+        ...
+
+
+def _open(attempt: CheckoutAttempt) -> bool:
+    return attempt.payment_state in ("pending", "paid")
+
+
+def _same_state(a: CheckoutAttempt, b: CheckoutAttempt) -> bool:
+    return (a.payment_state, a.booking_state, a.booking_attempts) == (
+        b.payment_state,
+        b.booking_state,
+        b.booking_attempts,
+    )
 
 
 @dataclass
@@ -109,6 +148,9 @@ class InMemoryCheckoutRepo:
 
     async def by_key(self, key: str) -> CheckoutAttempt | None:
         return next((r for r in self.rows.values() if r.idempotency_key == key), None)
+
+    async def get(self, checkout_id: str) -> CheckoutAttempt | None:
+        return self.rows.get(checkout_id)
 
     async def confirmed_for_quote(self, quote_id: str) -> CheckoutAttempt | None:
         return next(
@@ -120,8 +162,33 @@ class InMemoryCheckoutRepo:
             None,
         )
 
-    async def save(self, attempt: CheckoutAttempt, contact: Contact | None = None) -> None:
+    async def open_attempt_for_quote(self, quote_id: str) -> CheckoutAttempt | None:
+        return next((r for r in self.rows.values() if r.quote_id == quote_id and _open(r)), None)
+
+    async def create(self, attempt: CheckoutAttempt, contact: Contact) -> CheckoutAttempt:
+        # No await between the checks and the insert: atomic on the event loop.
+        holder = next(
+            (
+                r
+                for r in self.rows.values()
+                if r.idempotency_key == attempt.idempotency_key
+                or (r.quote_id == attempt.quote_id and _open(r))
+            ),
+            None,
+        )
+        if holder is not None:
+            return holder
         self.rows[attempt.checkout_id] = attempt
+        return attempt
+
+    async def update(
+        self, attempt: CheckoutAttempt, *, expected: CheckoutAttempt
+    ) -> CheckoutAttempt | None:
+        current = self.rows.get(attempt.checkout_id)
+        if current is None or not _same_state(current, expected):
+            return None
+        self.rows[attempt.checkout_id] = attempt
+        return attempt
 
 
 DECLINED = (
@@ -166,6 +233,14 @@ class CheckoutService:
                 return CheckoutResult(status="not_found", message=NOT_FOUND)
             return await self._resume(existing)
 
+        # A payment already in progress or taken for this quote is finished, never repeated,
+        # whatever key this request carries (for example after "paid but booking failed").
+        open_attempt = await self.repo.open_attempt_for_quote(request.quote_id)
+        if open_attempt is not None:
+            if open_attempt.owner != owner:
+                return CheckoutResult(status="not_found", message=NOT_FOUND)
+            return await self._resume(open_attempt)
+
         fresh = price_tour(
             self.rate_book,
             saved.quote.request,
@@ -197,26 +272,51 @@ class CheckoutService:
             method=request.method,
             amount_usd=saved.quote.deposit_usd,
         )
-        await self.repo.save(attempt, request.contact)
-        return await self._resume(attempt)
+        stored = await self.repo.create(attempt, request.contact)
+        if stored.quote_id != attempt.quote_id or stored.owner != owner:
+            return CheckoutResult(status="not_found", message=NOT_FOUND)  # key used elsewhere
+        return await self._resume(stored)
 
     async def _resume(self, attempt: CheckoutAttempt) -> CheckoutResult:
-        if attempt.booking_state == "confirmed":
-            return self._confirmed(attempt)
-        if attempt.payment_state == "declined":
-            return CheckoutResult(status="declined", message=DECLINED, retry_allowed=True)
-        if attempt.payment_state == "pending":
-            if attempt.method == "test-decline":
-                declined = replace(attempt, payment_state="declined", updated_at=datetime.now(UTC))
-                await self.repo.save(declined)
+        """Drive an attempt to its outcome. Every state change is compare-and-set; a
+        request that loses a race re-reads the attempt and reports what the winner did."""
+        for _ in range(MAX_STATE_RACES):
+            if attempt.booking_state == "confirmed":
+                return self._confirmed(attempt)
+            if attempt.payment_state == "declined":
                 return CheckoutResult(status="declined", message=DECLINED, retry_allowed=True)
-            attempt = replace(
-                attempt, payment_state="paid", payments_taken=attempt.payments_taken + 1
-            )
-            await self.repo.save(attempt)
-        return await self._book(attempt)
+            if attempt.payment_state == "pending":
+                if attempt.method == "test-decline":
+                    target = replace(
+                        attempt, payment_state="declined", updated_at=datetime.now(UTC)
+                    )
+                else:
+                    target = replace(
+                        attempt,
+                        payment_state="paid",
+                        payments_taken=attempt.payments_taken + 1,
+                        updated_at=datetime.now(UTC),
+                    )
+                stored = await self.repo.update(target, expected=attempt)
+                if stored is None:
+                    attempt = await self._reload(attempt)
+                    continue
+                attempt = stored
+                continue
+            result = await self._book(attempt)
+            if result is not None:
+                return result
+            attempt = await self._reload(attempt)
+        raise RuntimeError(f"checkout {attempt.checkout_id} kept changing under this request")
 
-    async def _book(self, attempt: CheckoutAttempt) -> CheckoutResult:
+    async def _reload(self, attempt: CheckoutAttempt) -> CheckoutAttempt:
+        current = await self.repo.get(attempt.checkout_id)
+        if current is None:  # rows are never deleted
+            raise RuntimeError(f"checkout {attempt.checkout_id} disappeared")
+        return current
+
+    async def _book(self, attempt: CheckoutAttempt) -> CheckoutResult | None:
+        """Book a paid attempt. None when another request booked or failed it first."""
         tries = attempt.booking_attempts + 1
         fails = attempt.method == "test-booking-fails" and tries == 1
         if fails:
@@ -226,7 +326,8 @@ class CheckoutService:
                 booking_attempts=tries,
                 updated_at=datetime.now(UTC),
             )
-            await self.repo.save(failed)
+            if await self.repo.update(failed, expected=attempt) is None:
+                return None
             saved = await self.store.get_quote(attempt.quote_id, thread_ref=attempt.owner)
             await self.store.save_enquiry(
                 thread_ref=attempt.owner,
@@ -250,7 +351,8 @@ class CheckoutService:
             booking_ref=new_reference("B"),
             updated_at=datetime.now(UTC),
         )
-        await self.repo.save(confirmed)
+        if await self.repo.update(confirmed, expected=attempt) is None:
+            return None
         await self._record_booking(confirmed)
         return self._confirmed(confirmed)
 
@@ -281,6 +383,10 @@ class CheckoutService:
 
 
 class PgCheckoutRepo:
+    """PostgreSQL attempts. The open-payment rule is also a partial unique index
+    (``checkouts_one_open_payment``), and inserts use ON CONFLICT DO NOTHING, so two
+    concurrent requests can never both create an attempt or both take a payment."""
+
     def __init__(self, pool: AsyncConnectionPool[Any]) -> None:
         self._pool = pool
 
@@ -301,49 +407,84 @@ class PgCheckoutRepo:
             updated_at=r["updated_at"],
         )
 
-    async def by_key(self, key: str) -> CheckoutAttempt | None:
+    async def _one(self, sql: str, params: tuple[Any, ...]) -> CheckoutAttempt | None:
         async with self._pool.connection() as conn:
-            row = await (
-                await conn.execute("SELECT * FROM checkouts WHERE idempotency_key = %s", (key,))
-            ).fetchone()
+            row = await (await conn.execute(sql, params)).fetchone()
         return self._row(row) if row else None
+
+    async def by_key(self, key: str) -> CheckoutAttempt | None:
+        return await self._one("SELECT * FROM checkouts WHERE idempotency_key = %s", (key,))
+
+    async def get(self, checkout_id: str) -> CheckoutAttempt | None:
+        return await self._one("SELECT * FROM checkouts WHERE checkout_id = %s", (checkout_id,))
 
     async def confirmed_for_quote(self, quote_id: str) -> CheckoutAttempt | None:
-        async with self._pool.connection() as conn:
-            row = await (
-                await conn.execute(
-                    "SELECT * FROM checkouts WHERE quote_id = %s AND booking_state = 'confirmed' "
-                    "LIMIT 1",
-                    (quote_id,),
-                )
-            ).fetchone()
-        return self._row(row) if row else None
+        return await self._one(
+            "SELECT * FROM checkouts WHERE quote_id = %s AND booking_state = 'confirmed' LIMIT 1",
+            (quote_id,),
+        )
 
-    async def save(self, attempt: CheckoutAttempt, contact: Contact | None = None) -> None:
-        async with self._pool.connection() as conn:
-            await conn.execute(
+    async def open_attempt_for_quote(self, quote_id: str) -> CheckoutAttempt | None:
+        return await self._one(
+            "SELECT * FROM checkouts WHERE quote_id = %s"
+            " AND payment_state IN ('pending', 'paid') ORDER BY created_at LIMIT 1",
+            (quote_id,),
+        )
+
+    async def create(self, attempt: CheckoutAttempt, contact: Contact) -> CheckoutAttempt:
+        for _ in range(MAX_STATE_RACES):
+            inserted = await self._one(
                 """
                 INSERT INTO checkouts (checkout_id, quote_id, thread_ref, idempotency_key,
                     payment_state, booking_state, amount_usd, booking_ref, attempts,
                     method, contact)
-                VALUES (%(id)s, %(q)s, %(o)s, %(k)s, %(p)s, %(b)s, %(a)s, %(ref)s,
-                        %(n)s, %(m)s, %(c)s)
-                ON CONFLICT (checkout_id) DO UPDATE SET
-                    payment_state = EXCLUDED.payment_state, booking_state = EXCLUDED.booking_state,
-                    booking_ref = EXCLUDED.booking_ref, attempts = EXCLUDED.attempts,
-                    updated_at = now()
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT DO NOTHING
+                RETURNING *
                 """,
-                {
-                    "id": attempt.checkout_id,
-                    "q": attempt.quote_id,
-                    "o": attempt.owner,
-                    "k": attempt.idempotency_key,
-                    "p": attempt.payment_state,
-                    "b": attempt.booking_state,
-                    "a": attempt.amount_usd,
-                    "ref": attempt.booking_ref,
-                    "n": max(1, attempt.booking_attempts),
-                    "m": attempt.method,
-                    "c": Jsonb(contact.model_dump() if contact else {}),
-                },
+                (
+                    attempt.checkout_id,
+                    attempt.quote_id,
+                    attempt.owner,
+                    attempt.idempotency_key,
+                    attempt.payment_state,
+                    attempt.booking_state,
+                    attempt.amount_usd,
+                    attempt.booking_ref,
+                    attempt.booking_attempts,
+                    attempt.method,
+                    Jsonb(contact.model_dump()),
+                ),
             )
+            if inserted is not None:
+                return inserted
+            # Lost to a concurrent request: resume whatever now holds the key or the quote.
+            holder = await self.by_key(attempt.idempotency_key)
+            holder = holder or await self.open_attempt_for_quote(attempt.quote_id)
+            if holder is not None:
+                return holder
+            # The conflicting attempt was declined meanwhile, freeing the quote: try again.
+        raise RuntimeError(f"could not store checkout for quote {attempt.quote_id}")
+
+    async def update(
+        self, attempt: CheckoutAttempt, *, expected: CheckoutAttempt
+    ) -> CheckoutAttempt | None:
+        return await self._one(
+            """
+            UPDATE checkouts SET payment_state = %s, booking_state = %s, booking_ref = %s,
+                attempts = %s, updated_at = now()
+            WHERE checkout_id = %s
+              AND payment_state = %s AND booking_state = %s AND attempts = %s
+            RETURNING *
+            """,
+            (
+                attempt.payment_state,
+                attempt.booking_state,
+                attempt.booking_ref,
+                attempt.booking_attempts,
+                attempt.checkout_id,
+                expected.payment_state,
+                expected.booking_state,
+                expected.booking_attempts,
+            ),
+        )
