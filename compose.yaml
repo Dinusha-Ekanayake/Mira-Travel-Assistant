@@ -3,6 +3,7 @@
 #   docker compose up --build
 # Web: http://localhost:3100   API: http://localhost:8123   Traces: http://localhost:3200
 # Without tracing (lighter): COMPOSE_PROFILES= docker compose up --build
+# Evaluation suite (needs a model key, costs model calls): make eval
 name: mira
 
 include:
@@ -49,6 +50,8 @@ services:
       MIRA_SESSION_SECRET: ${MIRA_SESSION_SECRET:?run scripts/bootstrap_env.py}
       MIRA_AGENT_PASSWORD: ${MIRA_AGENT_PASSWORD:?run scripts/bootstrap_env.py}
       MIRA_APPROVER_PASSWORD: ${MIRA_APPROVER_PASSWORD:?run scripts/bootstrap_env.py}
+      # Set true when the site is served over HTTPS (required with MIRA_ENV=prod).
+      MIRA_COOKIE_SECURE: ${MIRA_COOKIE_SECURE:-false}
     volumes:
       # The supplied dataset, mounted read-only: the app can never modify it.
       - ./GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset:/data/dataset:ro
@@ -71,12 +74,45 @@ services:
       MIRA_API_URL: http://api:8123
       MIRA_INTERNAL_TOKEN: ${MIRA_INTERNAL_TOKEN:?run scripts/bootstrap_env.py}
       MIRA_SESSION_SECRET: ${MIRA_SESSION_SECRET:?run scripts/bootstrap_env.py}
+      MIRA_COOKIE_SECURE: ${MIRA_COOKIE_SECURE:-false}
+      # true only behind a reverse proxy that sets X-Forwarded-For: the right-most entry
+      # is then sent to the API as the client address (for per-address rate limits).
+      MIRA_TRUST_PROXY: ${MIRA_TRUST_PROXY:-false}
       COPILOTKIT_TELEMETRY_DISABLED: "true" # no third-party usage telemetry
     ports:
       - 127.0.0.1:3100:3100
     depends_on:
       api:
         condition: service_healthy
+
+  # The evaluation suite, on demand: `make eval` or `docker compose run --rm eval`
+  # (options go after the service name, e.g. `--cases S02,S13 --runs 1 --no-judge`).
+  # Real model calls (paid key from .env); state is in memory, so no database is used.
+  eval:
+    profiles: [eval]
+    build:
+      context: ./backend
+      target: eval
+    # Writes reports/ as the calling user (make eval passes the ids).
+    user: "${MIRA_UID:-10001}:${MIRA_GID:-10001}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MIRA_ENV: test
+      MIRA_TODAY: "2026-11-19" # the brief's expected results assume this date
+      MIRA_DATABASE_URL: ""
+      MIRA_DATASET_ROOT: /srv/mira/GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset
+      MIRA_TRACING: ${MIRA_TRACING:-false}
+      LANGFUSE_BASE_URL: http://langfuse-web:3000
+      LANGFUSE_UI_URL: http://localhost:3200
+      # The suite drives the API in-process as the web server would, with the token.
+      MIRA_INTERNAL_TOKEN: ${MIRA_INTERNAL_TOKEN:?run scripts/bootstrap_env.py}
+    entrypoint: ["python", "-m", "app.evals", "run"]
+    volumes:
+      - ./GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset:/srv/mira/GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset:ro
+      - ./evals:/srv/mira/evals:ro
+      - ./reports:/srv/mira/reports
 
 volumes:
   mira_db_data:
