@@ -9,7 +9,9 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from ag_ui_langgraph import add_langgraph_fastapi_endpoint
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
 
@@ -17,13 +19,18 @@ from app.agent.agui import PublicMiraAgent
 from app.agent.deps import GraphDeps
 from app.agent.graph import build_graph
 from app.agent.runtime import configure_visitors
-from app.api.middleware import TrustedCallerMiddleware
+from app.api.middleware import (
+    RequestLimitsMiddleware,
+    SecurityHeadersMiddleware,
+    TrustedCallerMiddleware,
+    token_matches,
+)
 from app.api.routes_staff import router as staff_router
 from app.api.routes_studio import router as studio_router
 from app.api.routes_studio import studio_error_handler
 from app.api.routes_traveller import router as traveller_router
 from app.booking.checkout import CheckoutRepo, CheckoutService, InMemoryCheckoutRepo, PgCheckoutRepo
-from app.booking.pg_store import PgQuoteStore, apply_schema
+from app.booking.pg_store import PgQuoteStore, apply_schema, schema_lock
 from app.booking.store import InMemoryQuoteStore, QuoteStore
 from app.clock import clock_for
 from app.config import Settings, get_settings
@@ -38,6 +45,7 @@ from app.observability.tracing import (
 from app.pricing.overrides import load_overrides
 from app.rates.loader import load_rate_book
 from app.rates.models import RateBook, RateSettings
+from app.security.sessions import InMemoryStaffSessionStore, PgStaffSessionStore
 from app.security.staff import LoginRateLimiter, StaffDirectory, make_user
 from app.studio.repo import InMemoryStudioRepo, StudioRepo
 from app.studio.service import StudioError, StudioService
@@ -131,15 +139,31 @@ def studio_repo(pool: Any | None) -> StudioRepo:
 
 def _staff_directory(settings: Settings) -> StaffDirectory:
     users = []
+    key = settings.credential_tag_key
     if settings.agent_password is not None:
-        users.append(make_user("agent", "agent", settings.agent_password.get_secret_value()))
-    if settings.approver_password is not None:
         users.append(
-            make_user("approver", "approver", settings.approver_password.get_secret_value())
+            make_user("agent", "agent", settings.agent_password.get_secret_value(), tag_key=key)
         )
+    if settings.approver_password is not None:
+        password = settings.approver_password.get_secret_value()
+        users.append(make_user("approver", "approver", password, tag_key=key))
     if not users:
         logger.warning("no staff passwords configured: the staff page is disabled")
     return StaffDirectory(users)
+
+
+async def validation_error_handler(_: Request, exc: Exception) -> JSONResponse:
+    """422 without echoing the submitted values (contact names, emails) back.
+
+    FastAPI's default handler returns each error's ``input`` and ``ctx``, which would put
+    personal data into responses and any logs or proxies that keep them.
+    """
+    assert isinstance(exc, RequestValidationError)
+    details = [
+        {"type": e.get("type"), "loc": list(e.get("loc", ())), "msg": e.get("msg")}
+        for e in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": details})
 
 
 def create_app(
@@ -182,7 +206,8 @@ def create_app(
 
             await pool.open(wait=True, timeout=30)
             saver = AsyncPostgresSaver(pool)
-            await saver.setup()
+            async with schema_lock(pool):  # several workers may boot at once
+                await saver.setup()
             await apply_schema(pool)
             graph.checkpointer = saver  # attached before the first request is served
             logger.info("PostgreSQL checkpointer ready")
@@ -203,6 +228,9 @@ def create_app(
     app.state.visitors = visitors
     app.state.staff = _staff_directory(settings)
     app.state.login_limiter = LoginRateLimiter()
+    app.state.staff_sessions = (
+        PgStaffSessionStore(pool) if pool is not None else InMemoryStaffSessionStore()
+    )
     app.state.checkout = CheckoutService(
         store=store,
         repo=checkout_repo,
@@ -215,17 +243,28 @@ def create_app(
     app.state.studio = studio
     app.include_router(studio_router)
     app.add_exception_handler(StudioError, studio_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
     token = settings.internal_token.get_secret_value() if settings.internal_token else None
     if token is None:
-        logger.warning("MIRA_INTERNAL_TOKEN not set: API trusts any local caller (dev only)")
+        logger.warning(
+            "MIRA_INTERNAL_TOKEN not set: API answers any local caller and trusts no "
+            "visitor header (dev only)"
+        )
+    # Starlette runs the last-added middleware first: headers, then the caller check,
+    # then limits (which need the verified visitor and client address).
+    app.add_middleware(RequestLimitsMiddleware, settings=settings)
     app.add_middleware(TrustedCallerMiddleware, internal_token=token)
+    app.add_middleware(SecurityHeadersMiddleware)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.get("/ready")
-    async def ready() -> dict[str, object]:
+    async def ready(request: Request) -> dict[str, object]:
+        """Readiness. Details only for the web server (internal token), not the world."""
+        if not token_matches(request.headers.get("x-mira-internal"), token):
+            return {"status": "ready"}
         return {
             "status": "ready",
             "public_documents": len(catalogue.public_documents()),
