@@ -2,7 +2,7 @@
 # The code keeps the repository's backend/ layout under /srv/mira, so the app's
 # REPO_ROOT is /srv/mira: an optional .env, evals/ and reports/ resolve there, never at
 # the filesystem root. Settings normally come from the environment (see compose.yaml).
-FROM python:3.12-slim AS base
+FROM python:3.15-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
