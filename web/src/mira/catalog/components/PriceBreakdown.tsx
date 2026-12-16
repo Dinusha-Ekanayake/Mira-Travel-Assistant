@@ -1,4 +1,5 @@
 import { CalendarDays, ReceiptText } from "lucide-react";
+import { useId } from "react";
 
 import { formatDate, formatUsd } from "../format";
 
@@ -18,16 +19,19 @@ type Props = {
 };
 
 export function PriceBreakdown(props: Props) {
+  // The same quote can be shown twice in one conversation, so ids come from React; the
+  // quote id itself is on `data-quote-id`.
+  const headingId = useId();
   const sameDay = props.startDate === props.endDate;
   return (
-    <article className="mira-card mira-price" data-accent="sun" aria-labelledby={`quote-${props.quoteId}`}>
+    <article className="mira-card mira-price" data-accent="sun" data-quote-id={props.quoteId} aria-labelledby={headingId}>
       <span className="mira-accent-bar" aria-hidden="true" />
       <div className="mira-card-body">
         <p className="mira-meta">
           <ReceiptText size={14} aria-hidden="true" />
           <span>Quote {props.quoteId}</span>
         </p>
-        <h3 id={`quote-${props.quoteId}`} className="mira-title">{props.tourName}</h3>
+        <h3 id={headingId} className="mira-title">{props.tourName}</h3>
         <p className="mira-detail">
           <CalendarDays size={14} aria-hidden="true" />
           <span>

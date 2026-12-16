@@ -17,7 +17,7 @@ test("traveller quotes, books and pays with a test card", async ({ page }, testI
   const card = page.locator("article.mira-price");
   await expect(card).toBeVisible({ timeout: 45_000 });
   await expect(card).toContainText("$315");
-  quoteId = (await card.getAttribute("aria-labelledby"))?.replace("quote-", "") ?? "";
+  quoteId = (await card.getAttribute("data-quote-id")) ?? "";
   expect(quoteId).toMatch(/^Q-/);
 
   await card.getByRole("button", { name: "Book this trip" }).click();
@@ -51,8 +51,10 @@ test("staff see the quote with cost, margin and lines", async ({ page }, testInf
 
   const queue = page.getByRole("navigation", { name: "Enquiries" });
   await expect(queue).toBeVisible();
-  await queue.getByRole("button").first().click();
+  // Open the enquiry for the quote booked above, not whichever enquiry is first.
+  await queue.locator(`button[data-quote-id="${quoteId}"]`).first().click();
   const detail = page.getByRole("region", { name: "Enquiry detail" });
+  await expect(detail).toContainText(quoteId);
   await expect(detail).toContainText(/gross profit/);
   await expect(detail.getByRole("table")).toBeVisible();
 
