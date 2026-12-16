@@ -6,8 +6,10 @@ Rules from the plan (section 2), enforced here so no node can break them:
   validated again with Pydantic (the model output is untrusted input);
 - a refusal, timeout, API error or invalid output never raises into the graph: it
   returns ``LLMFailure`` so the caller can give a safe, scripted reply instead;
-- every call is a Langfuse generation span with model id and token usage, and its
-  input is described (sizes and schema), never the raw prompt with traveller text.
+- every call is a Langfuse generation span with model id and token usage; its input
+  is described (sizes and schema) and its output projected by the caller, so neither
+  the prompt nor the model's copy of traveller text is exported;
+- a failed ``fast`` call is retried once on ``default`` (recorded in the usage meter).
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, TypeVar
 
@@ -102,10 +105,55 @@ class LLMClient:
         output_model: type[T],
         max_tokens: int = 2_000,
         trace_input: dict[str, Any] | None = None,
+        trace_output: Callable[[T], dict[str, Any]] | None = None,
     ) -> T | LLMFailure:
-        """Ask for JSON matching ``output_model``; return the validated object or a failure."""
+        """Ask for JSON matching ``output_model``; return the validated object or a failure.
+
+        ``trace_output`` projects the parsed output to what the generation span may
+        record (callers pass one that drops traveller text); without it only the field
+        names are traced. A failure on the ``fast`` route is retried once on
+        ``default``, and the meter records that call as a fallback.
+        """
         if self._client is None:
             return LLMFailure("not_configured", "no model credentials configured")
+        result: T | LLMFailure = LLMFailure("not_configured", "no route tried")
+        for attempt_route, fallback_from in self._routes(route):
+            result = await self._attempt(
+                name=name,
+                route=attempt_route,
+                fallback_from=fallback_from,
+                system=system,
+                messages=messages,
+                output_model=output_model,
+                max_tokens=max_tokens,
+                trace_input=trace_input,
+                trace_output=trace_output,
+            )
+            if not isinstance(result, LLMFailure):
+                break
+            logger.info("model call %s failed on %s: %s", name, attempt_route, result.reason)
+        return result
+
+    @staticmethod
+    def _routes(route: Route) -> list[tuple[Route, Route | None]]:
+        """The route to try, then (for ``fast`` only) ``default`` as the fallback."""
+        if route == "fast":
+            return [("fast", None), ("default", "fast")]
+        return [(route, None)]
+
+    async def _attempt(
+        self,
+        *,
+        name: str,
+        route: Route,
+        fallback_from: Route | None,
+        system: str,
+        messages: list[dict[str, Any]],
+        output_model: type[T],
+        max_tokens: int,
+        trace_input: dict[str, Any] | None,
+        trace_output: Callable[[T], dict[str, Any]] | None,
+    ) -> T | LLMFailure:
         model = self._models[route]
         tracing = get_tracing()
         started = time.perf_counter()
@@ -120,12 +168,14 @@ class LLMClient:
                     output_tokens=usage_counts[1],
                     latency_ms=int((time.perf_counter() - started) * 1000),
                     outcome=outcome,
+                    fallback_from=fallback_from,
                 )
             )
 
-        with tracing.generation(
-            name, model=model, input=trace_input or {"messages": len(messages)}
-        ) as gen:
+        span_input = dict(trace_input or {"messages": len(messages)})
+        if fallback_from is not None:
+            span_input["fallback_from"] = fallback_from
+        with tracing.generation(name, model=model, input=span_input) as gen:
             try:
                 response = await self._client.messages.create(
                     model=model,
@@ -163,8 +213,11 @@ class LLMClient:
                 gen.update(level="ERROR", metadata={"failure": "invalid_output"})
                 meter("invalid_output")
                 return LLMFailure("invalid_output", str(exc)[:300])
-            gen.update(
-                output=parsed.model_dump(mode="json"), metadata={"stop": response.stop_reason}
+            projected = (
+                trace_output(parsed)
+                if trace_output is not None
+                else {"fields": sorted(type(parsed).model_fields)}
             )
+            gen.update(output=projected, metadata={"stop": response.stop_reason})
             meter("ok")
             return parsed
