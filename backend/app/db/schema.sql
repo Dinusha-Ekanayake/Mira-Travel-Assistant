@@ -107,6 +107,9 @@ ALTER TABLE content_revisions ADD CONSTRAINT content_revisions_status_check
     CHECK (status IN ('draft', 'in_review', 'published', 'superseded', 'rejected'));
 ALTER TABLE content_revisions ADD COLUMN IF NOT EXISTS review_note TEXT;
 ALTER TABLE content_revisions ADD COLUMN IF NOT EXISTS restored_from TEXT;
+-- The live revision an edit was drafted from (NULL for a new page): approve() refuses
+-- to publish over a page that changed since.
+ALTER TABLE content_revisions ADD COLUMN IF NOT EXISTS base_revision_id TEXT;
 -- At most one live revision per document.
 CREATE UNIQUE INDEX IF NOT EXISTS content_revisions_one_live
     ON content_revisions (doc_id) WHERE status = 'published';

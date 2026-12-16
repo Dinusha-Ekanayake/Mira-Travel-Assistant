@@ -187,6 +187,8 @@ def create_app(
         visitors = PgVisitorStore(pool) if pool is not None else InMemoryVisitorStore()
     configure_visitors(visitors)
     deps = build_deps(settings, catalogue, llm=llm, store=store, visitors=visitors)
+    for conflict in catalogue.duration_conflicts(deps.rate_book).values():
+        logger.warning("content/rates conflict: %s", conflict.staff_message)
     graph = build_graph(deps, checkpointer=checkpointer)
     checkout_repo: CheckoutRepo = (
         PgCheckoutRepo(pool) if pool is not None else InMemoryCheckoutRepo()
@@ -237,6 +239,7 @@ def create_app(
         rate_book=deps.rate_book,
         clock=deps.clock,
         pricing_settings=deps.pricing_settings,
+        is_public_tour=lambda tour_id: tour_id in deps.public_tour_ids,
     )
     app.include_router(traveller_router)
     app.include_router(staff_router)

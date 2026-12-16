@@ -27,20 +27,41 @@ Model ids use OpenRouter naming. For the Anthropic API, use names such as
 | Variable | Default | Purpose |
 |---|---|---|
 | `MIRA_ENV` | `dev` | `dev`, `test`, `demo` or `prod`. `prod` refuses to start with unsafe settings. |
-| `MIRA_TODAY` | today in Sri Lanka | Fixed booking date for reproducible quotes. The brief's expected results use `2026-11-19`. |
+| `MIRA_TODAY` | today in Sri Lanka | Fixed booking date for reproducible quotes. The brief's expected results use `2026-11-19`. Left empty, it means the real date. Refused in `prod`. |
 | `MIRA_DATASET_ROOT` | the bundled dataset | Location of the content and rate workbook. |
 | `MIRA_PRICING_OVERRIDES` | none | Demo-only pricing settings overlay. Refused unless `MIRA_ENV=demo`. |
-| `MIRA_DATABASE_URL` | none | PostgreSQL connection string. Without it, state is kept in memory. |
+| `MIRA_DATABASE_URL` | none | PostgreSQL connection string. Without it, state is kept in memory. Required in `prod`. |
 
 ## Security
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MIRA_INTERNAL_TOKEN` | none | Shared by the web server and the API. The API accepts calls only from the web server when it is set. Required in `prod`. |
-| `MIRA_SESSION_SECRET` | development value | Signs the visitor cookie and staff sessions. Must be replaced in `prod`. |
-| `MIRA_AGENT_PASSWORD` | none | Password for the `agent` staff login. |
-| `MIRA_APPROVER_PASSWORD` | none | Password for the `approver` staff login. |
-| `MIRA_COOKIE_SECURE` | `false` | Mark cookies `Secure`. Required in `prod`, which must be served over HTTPS. |
+| `MIRA_INTERNAL_TOKEN` | none | Shared by the web server and the API. The API accepts calls only from the web server when it is set, and trusts the visitor and client-address headers only from such calls. In `prod`: at least 32 characters and different from the session secret. |
+| `MIRA_SESSION_SECRET` | development value | Separate keys for the visitor cookie and staff sessions are derived from it. In `prod`: at least 32 characters. |
+| `MIRA_AGENT_PASSWORD` | none | Password for the `agent` staff login. Required in `prod`, at least 12 characters. |
+| `MIRA_APPROVER_PASSWORD` | none | Password for the `approver` staff login. Required in `prod`, at least 12 characters. |
+| `MIRA_COOKIE_SECURE` | API `false`; web `true` when `NODE_ENV=production` | Mark cookies `Secure`. Required in `prod`, which must be served over HTTPS. Set `false` to test a production build over plain HTTP. |
+| `MIRA_TRUST_PROXY` | `false` | Web server only. Set `true` when a reverse proxy in front of it sets `X-Forwarded-For`; the right-most address is then passed to the API for rate limiting. Never forward a browser-supplied value. |
+| `MIRA_LOGIN_FAILURE_DELAY_SECONDS` | `0.25` | Pause after a failed staff sign-in, on top of the per-username and per-address limits. |
+
+## Limits
+
+Limits apply per visitor; the same limits times `MIRA_RATE_LIMIT_IP_MULTIPLIER` apply per
+client address when it is known. Over a limit the API answers `429` with `Retry-After`;
+an oversized request gets `413`. Counters are kept in memory, per API process.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MIRA_AGENT_TURNS_PER_5MIN` | `20` | Chat turns per visitor in five minutes. |
+| `MIRA_AGENT_TURNS_PER_DAY` | `200` | Chat turns per visitor per day. |
+| `MIRA_CHECKOUT_ATTEMPTS_PER_10MIN` | `10` | Checkout requests per visitor in ten minutes. |
+| `MIRA_CONSENT_CHANGES_PER_10MIN` | `20` | Consent changes per visitor in ten minutes. |
+| `MIRA_RATE_LIMIT_IP_MULTIPLIER` | `3` | Allowance per client address, as a multiple of the visitor limit. |
+| `MIRA_MAX_BODY_BYTES_AGENT` | `262144` | Largest chat request (the whole conversation is sent each turn). |
+| `MIRA_MAX_BODY_BYTES_STUDIO` | `524288` | Largest content studio request. |
+| `MIRA_MAX_BODY_BYTES` | `16384` | Largest request on any other route. |
+| `MIRA_AGENT_MAX_MESSAGES` | `200` | Most messages accepted in one chat request. |
+| `MIRA_AGENT_MAX_THREAD_ID_CHARS` | `128` | Longest accepted conversation id. |
 
 ## Tracing
 
@@ -58,6 +79,7 @@ Model ids use OpenRouter naming. For the Anthropic API, use names such as
 |---|---|---|
 | `MIRA_API_URL` | `http://127.0.0.1:8123` | Where the Next.js server reaches the API. |
 | `MIRA_WEB_URL` | `http://127.0.0.1:3100` | Base address for Playwright tests. |
+| `MIRA_API_TIMEOUT_MS` | `15000` | How long the web server waits for the API before answering `504`. Request bodies over 64 KB are refused with `413`. |
 | `COPILOTKIT_TELEMETRY_DISABLED` | `true` | Keeps CopilotKit usage telemetry off. |
 
 ## Tests

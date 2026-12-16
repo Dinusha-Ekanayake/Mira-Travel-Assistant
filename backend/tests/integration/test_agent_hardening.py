@@ -524,3 +524,31 @@ def test_an_uncited_fee_in_a_policy_answer_is_not_answered_with_a_quote_offer() 
     assert "USD 75" not in reply
     assert "I'll prepare one" not in reply  # not the price-quote fallback
     assert "I can't share that here" in reply
+
+
+# T06: the page and the costing row disagree on length -------------------------------
+
+
+def test_a_tour_whose_length_conflicts_is_quoted_and_flagged_for_staff() -> None:
+    ask = "Kandy day tour for 2 adults on 12 January 2027"
+    wire = Wire(
+        router={
+            ask: router_output(
+                Intent.QUOTE, tour_id="T06", adults=2, child_ages=[], date_text="12 January 2027"
+            )
+        }
+    )
+    events = Chat(wire).say(ask)
+    assert not errors(events)
+    assert _quotes(events)
+    assert "confirm the itinerary with you before you book" in text(events)
+    flags = [e for e in wire.store.enquiries.values() if e.reason == "duration_conflict"]
+    assert len(flags) == 1
+    assert flags[0].staff_flag
+    assert "T06" in flags[0].summary["detail"]
+
+
+def test_a_tour_without_a_length_conflict_is_not_flagged() -> None:
+    wire = Wire(router={QUICK: QUICK_OUT})
+    assert _quotes(Chat(wire).say(QUICK))
+    assert not [e for e in wire.store.enquiries.values() if e.reason == "duration_conflict"]

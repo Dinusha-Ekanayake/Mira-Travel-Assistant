@@ -27,7 +27,7 @@ _COMPUTED = {"balance_usd"}
 
 
 # Bump when schema.sql changes in a way older code must not run against.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 # Arbitrary, fixed advisory-lock id shared by every Mira process on the database.
 SCHEMA_LOCK_ID = 0x4D495241  # "MIRA"
 

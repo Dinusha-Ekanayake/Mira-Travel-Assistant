@@ -24,7 +24,7 @@ cd backend
 uv run ruff check .            # lint
 uv run ruff format --check .   # formatting
 uv run mypy app                # strict type checks
-uv run pytest -q               # 350 tests
+uv run pytest -q               # 704 tests
 
 cd ../web
 npm run lint
@@ -36,8 +36,8 @@ npm run build
 
 ```text
 backend/tests/
-  unit/          273 tests, no I/O beyond the bundled dataset
-  integration/   77 tests: API, agent stream, MCP, PostgreSQL
+  unit/          510 tests, no I/O beyond the bundled dataset
+  integration/   194 tests: API, agent stream, guardrails, MCP, PostgreSQL
   support/       scripted fake model and workbook helpers
   fixtures/      dataset manifest (file hashes) for integrity checks
 web/e2e/         Playwright journeys, run on desktop and mobile viewports
@@ -49,7 +49,7 @@ web/e2e/         Playwright journeys, run on desktop and mobile viewports
 
 ## PostgreSQL tests
 
-Two integration tests exercise the real database stores. They use the same pool settings as
+The PostgreSQL integration tests exercise the real database stores: quotes, checkout (including concurrent payments), staff sessions, the content studio and schema upgrades. They use the same pool settings as
 the running app and are skipped unless a database is given:
 
 ```bash

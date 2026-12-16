@@ -280,3 +280,13 @@ def test_concurrent_retries_after_a_booking_failure_book_once(rate_book: RateBoo
     assert attempt.booking_attempts == 2
     flagged = [e for e in store.enquiries.values() if e.reason == "booking_failed_after_payment"]
     assert len(flagged) == 1
+
+
+def test_a_tour_withdrawn_after_quoting_is_not_charged(rate_book: RateBook) -> None:
+    service, store, repo, quote_id = _setup(rate_book)
+    service = replace(service, is_public_tour=lambda _tour_id: False)
+    result = _checkout(service, quote_id, "test-approve", _key())
+    assert result.status == "unavailable"
+    assert not repo.rows
+    reasons = [e.reason for e in store.enquiries.values() if e.staff_flag]
+    assert reasons == ["revalidation:tour_withdrawn"]

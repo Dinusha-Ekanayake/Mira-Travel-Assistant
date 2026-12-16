@@ -22,7 +22,7 @@ from app.agent.quoting import quote_public_tour
 from app.agent.recommend import explain, suggest_related
 from app.agent.state import MiraState
 from app.agent.trip import TripDetails, party_too_large, trip_fingerprint
-from app.booking.store import enquiry_from_no_price
+from app.booking.store import enquiry_from_no_price, enquiry_from_quote
 from app.observability.tracing import get_tracing
 from app.pricing.models import (
     SPECIALIST_MESSAGE,
@@ -158,14 +158,29 @@ def make_pricing(deps: GraphDeps) -> Any:
                 )
                 span.update(output={"quote_id": saved.quote_id})
             when = describe_date(request.start_date)
-            messages.append(
-                await say(
-                    f"{opening(turn)}Here is your quote for {result.tour_name}, starting {when}, "
-                    f"for {travellers_label(request.party)}. It comes from our current rates.",
-                    config,
-                    tone="quote",
-                )
+            reply = (
+                f"{opening(turn)}Here is your quote for {result.tour_name}, starting {when}, "
+                f"for {travellers_label(request.party)}. It comes from our current rates."
             )
+            conflict = deps.catalogue.duration_conflict(request.tour_id, deps.rate_book)
+            if conflict is not None:
+                # The page and the costing row disagree on the tour's length (T06). The price
+                # follows the workbook; a specialist confirms the itinerary before any booking.
+                await deps.store.save_enquiry(
+                    thread_ref=owner,
+                    kind="booking_help",
+                    reason="duration_conflict",
+                    staff_flag=True,
+                    summary={**enquiry_from_quote(result), "detail": conflict.staff_message},
+                    trace_id=trace_id,
+                    quote_id=saved.quote_id,
+                )
+                reply += (
+                    " Our tour page and our rates describe this tour's length differently, "
+                    "so one of our travel specialists will confirm the itinerary with you "
+                    "before you book."
+                )
+            messages.append(await say(reply, config, tone="quote"))
             messages += await show(
                 f"quote-{saved.quote_id.lower()}",
                 lambda: price_card(saved.quote_id, quote, trip.year_inferred),

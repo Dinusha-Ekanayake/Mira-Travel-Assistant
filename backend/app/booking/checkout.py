@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -217,6 +218,9 @@ class CheckoutService:
     rate_book: RateBook
     clock: Clock
     pricing_settings: RateSettings | None = None
+    # Whether a tour is still published. A quote for a tour withdrawn from the website
+    # after it was quoted is handed to a specialist instead of being charged.
+    is_public_tour: Callable[[str], bool] | None = None
 
     async def checkout(self, request: CheckoutRequest, *, owner: str) -> CheckoutResult:
         saved = await self.store.get_quote(request.quote_id, thread_ref=owner)
@@ -241,17 +245,23 @@ class CheckoutService:
                 return CheckoutResult(status="not_found", message=NOT_FOUND)
             return await self._resume(open_attempt)
 
+        withdrawn = self.is_public_tour is not None and not self.is_public_tour(
+            saved.quote.request.tour_id
+        )
         fresh = price_tour(
             self.rate_book,
             saved.quote.request,
             today=self.clock.today(),
             settings=self.pricing_settings,
         )
-        if not isinstance(fresh, StaffQuote):
+        if withdrawn or not isinstance(fresh, StaffQuote):
+            reason = fresh.reason.value if not isinstance(fresh, StaffQuote) else "tour_withdrawn"
+            if withdrawn:
+                reason = "tour_withdrawn"
             await self.store.save_enquiry(
                 thread_ref=owner,
                 kind="booking_help",
-                reason=f"revalidation:{fresh.reason.value}",
+                reason=f"revalidation:{reason}",
                 staff_flag=True,
                 summary=enquiry_from_quote(saved.quote),
                 trace_id=None,

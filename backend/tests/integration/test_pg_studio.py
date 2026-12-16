@@ -19,10 +19,6 @@ from app.booking.pg_store import apply_schema
 from app.studio.models import AuditEvent, CheckReport, Revision, RevisionStatus
 from app.studio.repo import LiveRevisionChangedError, StaleRevisionError
 
-# Pending in app/db/schema.sql (owned by the API area); applied here until it lands there.
-# The statement is idempotent, so it is harmless once schema.sql carries it too.
-BASE_REVISION_DDL = "ALTER TABLE content_revisions ADD COLUMN IF NOT EXISTS base_revision_id TEXT"
-
 DB_URL = os.environ.get("MIRA_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DB_URL, reason="MIRA_TEST_DATABASE_URL not set")
 
@@ -51,8 +47,6 @@ async def _scenario() -> None:
     await pool.open(wait=True)
     try:
         await apply_schema(pool)
-        async with pool.connection() as conn:
-            await conn.execute(BASE_REVISION_DDL)
         repo = PgStudioRepo(pool)
         doc = "T" + str(100 + secrets.randbelow(899))
         first = await repo.insert(_rev(doc, await repo.next_version(doc), RevisionStatus.DRAFT))
@@ -98,8 +92,6 @@ async def _base_scenario() -> None:
     await pool.open(wait=True)
     try:
         await apply_schema(pool)
-        async with pool.connection() as conn:
-            await conn.execute(BASE_REVISION_DDL)
         repo = PgStudioRepo(pool)
         doc = "T" + str(100 + secrets.randbelow(899))
         # Two authors draft the same new page: both are based on "nothing live".

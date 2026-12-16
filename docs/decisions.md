@@ -87,3 +87,23 @@ Record the infant-cap interpretation in the README’s known judgments. For the 
 | With consent: tours this browser engaged with also count (shared places, same category) | Browsing is read only when `consent_browsing` is true; the code receives `None` otherwise. |
 | The reply says which basis was used | Any suggestion that browsing contributed to is labelled "based on tours you've looked at", even when shared places also count. |
 | Off by default; withdrawal deletes the history and stops collection | This matches the plan. The switch in the chat header updates instantly and reverts if the save fails. |
+
+## Second hardening pass (16 Dec 2026)
+
+| Decision | Rationale and regression |
+|---|---|
+| The browser cannot write agent state | The graph's input is the message list (plus CopilotKit's key) and its output is messages only. Trip, quote id and question count are internal. `test_browser_state_cannot_price_an_unpublished_draft`. |
+| Quotes only for published tours | One helper gates the pricing node and the returning-visitor re-check on publication, and checkout refuses a tour withdrawn after it was quoted. `test_pricing_is_gated_on_publication`, `test_a_tour_withdrawn_after_quoting_is_not_charged`. |
+| Price once per trip | A fingerprint of tour, party and dates decides when to re-price. "Thanks", an empty message or a failed router call no longer save another quote or flag another enquiry. A replayed run with no new message does nothing. |
+| Deterministic input guardrails | Instruction-like requests about the assistant's own set-up get a fixed refusal with no model call; ordinary questions about rules or policies still reach the model. Card numbers, emails and phone numbers are masked before the model sees them. `test_guardrails.py`. |
+| Currency-aware output guard | Replies are NFKC-normalised and every amount is read as (currency, value) in symbols, ISO codes and words. Amounts must match the quote or a cited page; discounts pass only when refused; internal terms and prompt echoes are blocked with a neutral reply. `test_output_guard.py`. |
+| Party limits normalise, not crash | Ages 18 and over count as adults. More than 20 travellers goes straight to the group hand-off. A card that fails validation becomes a status message, never a broken stream. |
+| At most two extra beds per room | READ ME rule 4 puts each child's extra bed in a parent's room. Two adults with two children in one double (S03) is the largest room the workbook and the golden quotes support, so a larger family is handed to Sales (`ROOMING_UNSUPPORTED`) instead of priced. Day tours are exempt. |
+| Not-launched costing rows are not priced | T15's workbook row says it is not launched. `price_tour` refuses it (`TOUR_NOT_LAUNCHED`) and the studio warns before publishing. |
+| T06 length conflict is flagged, not hidden | The page says 1 night / 2 days; the costing row is a day tour. The quote follows the workbook, a staff enquiry records the conflict, and the traveller is told a specialist will confirm the itinerary before booking. `test_a_tour_whose_length_conflicts_is_quoted_and_flagged_for_staff`. |
+| Studio edits cannot overwrite each other | Each revision records the live revision it was drafted from; approval refuses if the page changed since or a new page's id was published meanwhile. |
+| One shared content rule set | Curation of shipped pages and studio checks use the same rules for assistant-directed text, offers, stay-free claims and superseded cancellation headings, including front-matter fields. The shipped dataset parses to the same public sections. |
+| One open payment per quote | A partial unique index and compare-and-set state changes mean a new idempotency key resumes the open attempt instead of charging again. The browser changes its key only after a decline. `test_pg_checkout_never_charges_a_quote_twice`. |
+| Server-side staff sessions | Sign-out and password changes end sessions. Sign-in is limited per username and per client address; the address comes only from the web server, never from a browser header. |
+| In-process limits | Rate limits and body caps protect model spend and the staff queue without a new dependency. They are per process, which is enough for one API instance; scaling out needs a shared store. |
+| ItineraryDay card | Day plans are shown from the parsed day sections of the published page only, never padded or invented. |

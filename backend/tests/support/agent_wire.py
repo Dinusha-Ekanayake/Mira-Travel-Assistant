@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any
 
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 from app.agent.router import Intent
 from app.api.main import create_app
@@ -24,8 +24,17 @@ from tests.support.fake_llm import FakeLLM, router_output
 Script = Callable[[str], BaseModel | LLMFailure]
 
 
+INTERNAL_TOKEN = "wire-internal-token-0123456789abcdef"
+
+
 def settings(today: date = date(2026, 11, 19)) -> Settings:
-    return Settings(_env_file=None, today=today, tracing_enabled=False)  # type: ignore[call-arg]
+    # The API trusts the visitor header only from a caller holding the internal token.
+    return Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        today=today,
+        tracing_enabled=False,
+        internal_token=SecretStr(INTERNAL_TOKEN),
+    )
 
 
 @dataclass
@@ -57,7 +66,7 @@ class Wire:
         state: dict[str, Any] | None = None,
         visitor: str | None = None,
     ) -> list[dict[str, Any]]:
-        headers = {"Accept": "text/event-stream"}
+        headers = {"Accept": "text/event-stream", "X-Mira-Internal": INTERNAL_TOKEN}
         if visitor:
             headers["X-Mira-Visitor"] = visitor
         body = {
