@@ -17,9 +17,10 @@ from app.evals.report import build_report, to_markdown
 from app.evals.runner import CaseResult, RunResult
 from app.llm.usage import UsageRecord
 
-SONNET = "anthropic/claude-sonnet-5.5"
-HAIKU = "anthropic/claude-haiku-5.5"
-OPUS = "anthropic/claude-opus-5.5"
+# The configured default, fast and strong (judge) models, as priced in evals/tariff.json.
+SONNET = str(Settings.model_fields["model_default"].default)
+HAIKU = str(Settings.model_fields["model_fast"].default)
+OPUS = str(Settings.model_fields["model_strong"].default)
 
 
 def _case(case_id: str, requirement: Any, bucket: Any) -> Case:
@@ -149,8 +150,8 @@ def test_report_pricing_counts(report: dict[str, Any]) -> None:
 
 
 def test_spend_comes_from_the_tariff(report: dict[str, Any]) -> None:
-    """Sonnet $2/$10 and Haiku $0.10 per million tokens for the agent, Opus $4/$20 for the
-    judge (evals/tariff.json); a model missing from the tariff costs nothing."""
+    """Default model $2/$10 and fast model $0.10 per million tokens for the agent, strong
+    model $4/$20 for the judge (evals/tariff.json); a model missing from it costs nothing."""
     tariff = json.loads((REPO_ROOT / "evals" / "tariff.json").read_text("utf-8"))
     rates = tariff["usd_per_mtok"]
     assert rates[SONNET] == {"input": 2.0, "output": 10.0}
