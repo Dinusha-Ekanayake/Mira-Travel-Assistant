@@ -28,3 +28,21 @@ body {
     animation-duration: 0ms !important;
   }
 }
+
+/* Chat chrome: the per-message toolbar (copy, feedback) is noise under messages that only
+   carry a card, and distracting under every reply. Hide it on card-only messages; elsewhere
+   show it on hover or keyboard focus, as the traveller's own messages already do. */
+.copilotKitAssistantMessage:not(:has(p, li, pre)) [data-testid="copilot-assistant-toolbar"] {
+  display: none;
+}
+.copilotKitAssistantMessage [data-testid="copilot-assistant-toolbar"] {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.copilotKitAssistantMessage:hover [data-testid="copilot-assistant-toolbar"],
+.copilotKitAssistantMessage:focus-within [data-testid="copilot-assistant-toolbar"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .copilotKitAssistantMessage [data-testid="copilot-assistant-toolbar"] { opacity: 1; }
+}

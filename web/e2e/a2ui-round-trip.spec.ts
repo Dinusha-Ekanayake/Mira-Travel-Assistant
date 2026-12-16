@@ -13,7 +13,9 @@ test("tour card renders from the catalogue and its action reaches the agent", as
 
   const card = page.getByRole("article", { name: /Sigiriya and Minneriya Day Tour from Kandy/ });
   await expect(card).toBeVisible();
-  await expect(card.getByText(/Source: T01#/)).toBeVisible();
+  // Travellers see what the source is; the citation id stays on the element for audit.
+  await expect(card.getByText("From our published tour page")).toBeVisible();
+  await expect(card.locator('[data-source-id^="T01#"]')).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath("tour-card.png"), fullPage: true });
 
   await card.getByRole("button", { name: "Choose this tour" }).click();

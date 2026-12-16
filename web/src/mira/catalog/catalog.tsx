@@ -1,7 +1,7 @@
 "use client";
 
 import { createCatalog } from "@copilotkit/a2ui-renderer";
-import { AlertTriangle, CheckCircle2, Info, MapPin, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileText, Info, XCircle } from "lucide-react";
 
 import { BookingForm } from "./components/BookingForm";
 import { HandoffNotice, SourceCitation } from "./components/Notices";
@@ -35,9 +35,10 @@ export const miraCatalog = createCatalog(
             {props.title}
           </h3>
           <p className="mira-summary">{props.summary}</p>
-          <p className="mira-source">
-            <MapPin size={14} aria-hidden="true" />
-            <span>Source: {props.sourceId}</span>
+          {/* The id stays available for staff and tests; travellers see what it is. */}
+          <p className="mira-source" data-source-id={props.sourceId} title={props.sourceId}>
+            <FileText size={14} aria-hidden="true" />
+            <span>From our published tour page</span>
           </p>
           {callable(props.action) ? (
             <button type="button" className="mira-primary" onClick={callable(props.action)}>

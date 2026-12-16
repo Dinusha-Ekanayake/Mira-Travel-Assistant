@@ -194,3 +194,5 @@
 
 .mira-error { margin: 0; font-size: var(--cc-text-sm); color: var(--cc-coral); font-weight: var(--cc-weight-semibold); }
 .mira-booking .mira-primary { display: inline-flex; align-items: center; justify-content: center; gap: var(--cc-space-2); }
+
+.mira-title-row svg { flex-shrink: 0; }
