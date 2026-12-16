@@ -30,11 +30,15 @@ from app.rates.models import RateBook
 from app.security.staff import StaffUser
 from app.studio.checks import CheckContext, check_revision
 from app.studio.models import AuditEvent, CheckReport, Revision, RevisionStatus
-from app.studio.repo import StaleRevisionError, StudioRepo
+from app.studio.repo import LiveRevisionChangedError, StaleRevisionError, StudioRepo
 
 logger = logging.getLogger(__name__)
 
 MAX_DIFF_LINES = 400
+_LIVE_CHANGED = (
+    "The live page changed after this revision was drafted. Reject it and start a new "
+    "draft from the live page, so the other change is not lost."
+)
 REFRESH_SECONDS = 30.0
 
 
@@ -190,6 +194,7 @@ class StudioService:
             checks=report,
             created_by=actor.username,
             created_at=_now(),
+            base_revision_id=await self._live_revision_id(target),
         )
         try:
             saved = await self._repo.insert(rev)
@@ -226,6 +231,7 @@ class StudioService:
                 raise ConflictError("Only a revision awaiting review can be published.")
             if rev.created_by == actor.username:
                 raise ForbiddenError("A second person must approve your own revision.")
+            await self._require_same_base(rev)
             report, _ = self._check(rev.markdown, self._editing(rev.doc_id))
             if report.blocked:
                 raise BlockedError("The revision no longer passes the checks.", report)
@@ -239,7 +245,11 @@ class StudioService:
                 }
             )
             try:
-                saved = await self._repo.make_live(live, expected=RevisionStatus.IN_REVIEW)
+                saved = await self._repo.make_live(
+                    live, expected=RevisionStatus.IN_REVIEW, expected_live=rev.base_revision_id
+                )
+            except LiveRevisionChangedError as exc:
+                raise ConflictError(_LIVE_CHANGED) from exc
             except StaleRevisionError as exc:
                 raise ConflictError("The revision changed. Reload it.") from exc
             await self.rebuild()
@@ -299,6 +309,7 @@ class StudioService:
                 reviewed_at=_now(),
                 review_note=f"Rollback to v{target.version}",
                 restored_from=target.revision_id,
+                base_revision_id=await self._live_revision_id(doc_id),
             )
             try:
                 saved = await self._repo.make_live(copy, expected=None)
@@ -367,6 +378,25 @@ class StudioService:
             existing_types={d.doc_id: d.type for d in docs},
             public_ids=frozenset(d.doc_id for d in docs if d.is_public),
         )
+
+    async def _live_revision_id(self, doc_id: str) -> str | None:
+        return next((r.revision_id for r in await self._repo.live() if r.doc_id == doc_id), None)
+
+    async def _require_same_base(self, rev: Revision) -> None:
+        """Refuse to publish over a page that changed after this revision was drafted.
+
+        Without this, two authors drafting the same new page id, or editing the same page
+        in parallel, would each publish over the other and silently lose their work.
+        """
+        live = await self._live_revision_id(rev.doc_id)
+        if live == rev.base_revision_id:
+            return
+        if rev.base_revision_id is None and rev.doc_id not in self._base_docs:
+            raise ConflictError(
+                f"{rev.doc_id} was published by someone else while this draft waited. "
+                "Reject this revision and start a new draft from the live page."
+            )
+        raise ConflictError(_LIVE_CHANGED)
 
     def _check(self, markdown: str, editing: str | None) -> tuple[CheckReport, Document | None]:
         return check_revision(markdown, editing=editing, ctx=self._context())
