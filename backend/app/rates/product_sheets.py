@@ -45,6 +45,8 @@ PLAUSIBLE_ROOM_RATE = {
     Currency.LKR: (Decimal(1_000), Decimal(1_000_000)),
     Currency.USD: (Decimal(10), Decimal(5_000)),
 }
+_HOTEL_ID = re.compile(r"H\d{2}")
+_DIGIT_LOOKALIKES = str.maketrans({"O": "0", "I": "1", "L": "1"})
 _TOUR_MONEY = ("guide_per_day", "entrance_adult", "entrance_child", "meals_per_adult_per_day")
 
 
@@ -69,11 +71,24 @@ def read_tours(ws: Worksheet, issues: IssueLog) -> dict[str, TourRate]:
         "notes": find_column(h, "notes"),
     }
     tours: dict[str, TourRate] = {}
+    # Every row whose id could be read, kept or not: a duplicate must cancel every row with
+    # that id, even when the first copy was itself rejected for another reason.
+    seen: dict[str, list[str]] = {}
     for row in data_rows(ws, 2):
         location = f"{ws.title}!{row}"
         raw_id = reader.raw(row, cols["tour_id"])
         try:
             tour_id = parse_tour_id(raw_id)
+        except CellParseError as exc:
+            issues.add(
+                ImportIssueCode.UNPARSEABLE_CELL,
+                IssueSeverity.ERROR,
+                location,
+                f"tour row skipped: {exc}",
+            )
+            continue
+        seen.setdefault(tour_id, []).append(location)
+        try:
             tour_type = TourType(str(reader.raw(row, cols["type"])).strip())
             days = parse_int_cell(reader.raw(row, cols["days"]))
             nights = parse_int_cell(reader.raw(row, cols["nights"]))
@@ -93,15 +108,8 @@ def read_tours(ws: Worksheet, issues: IssueLog) -> dict[str, TourRate]:
                 reader.ref(row, cols["tour_id"]),
                 f"tour id {raw_id!r} read as {tour_id}",
             )
-        if tour_id in tours:
-            issues.add(
-                ImportIssueCode.DUPLICATE_ROW,
-                IssueSeverity.ERROR,
-                location,
-                f"duplicate tour {tour_id}; neither row is used",
-            )
-            tours.pop(tour_id)
-            continue
+        if len(seen[tour_id]) > 1:
+            continue  # reported once, after every row has been read
         if days != _expected_days(tour_type, nights):
             issues.add(
                 ImportIssueCode.TOUR_DATA_INCONSISTENT,
@@ -137,6 +145,24 @@ def read_tours(ws: Worksheet, issues: IssueLog) -> dict[str, TourRate]:
                 IssueSeverity.ERROR,
                 location,
                 f"tour {tour_id} rejected: {exc.errors()[0]['msg']}",
+            )
+    for tour_id, locations in seen.items():
+        if len(locations) > 1:
+            tours.pop(tour_id, None)
+            issues.add(
+                ImportIssueCode.DUPLICATE_ROW,
+                IssueSeverity.ERROR,
+                " & ".join(locations),
+                f"tour {tour_id} appears on {len(locations)} rows; none of them is used, "
+                "so it cannot be priced",
+            )
+    for tour in tours.values():
+        if tour.not_launched:
+            issues.add(
+                ImportIssueCode.TOUR_NOT_LAUNCHED,
+                IssueSeverity.WARNING,
+                tour.provenance.get("notes", tour.tour_id),
+                f"{tour.tour_id} note says {tour.notes!r}; it is not priced until launched",
             )
     return tours
 
@@ -211,16 +237,12 @@ def read_hotels(ws: Worksheet, issues: IssueLog) -> tuple[tuple[HotelRate, ...],
         )
         blocked.setdefault(hotel_id, reason)
 
+    dropped: list[tuple[str, str]] = []  # (location, raw id) of rows with an unreadable id
     for row in data_rows(ws, header_row + 1):
         location = f"{ws.title}!{row}"
         hotel_id = str(reader.raw(row, cols["hotel_id"]) or "").strip()
-        if not re.fullmatch(r"H\d{2}", hotel_id):
-            issues.add(
-                ImportIssueCode.UNPARSEABLE_CELL,
-                IssueSeverity.ERROR,
-                location,
-                f"invalid hotel id {hotel_id!r}; row ignored",
-            )
+        if not _HOTEL_ID.fullmatch(hotel_id):
+            dropped.append((location, hotel_id))
             continue
         notes = clean_text(reader.raw(row, cols["notes"]))
         currency = _row_currency(notes)
@@ -264,4 +286,42 @@ def read_hotels(ws: Worksheet, issues: IssueLog) -> tuple[tuple[HotelRate, ...],
                 **amounts,
             )
         )
+    known = {r.hotel_id for r in rows} | set(blocked)
+    for location, raw_id in dropped:
+        suspects = suspected_hotel_ids(raw_id, known)
+        if suspects:
+            # Probably a typo for a real hotel: the ignored row may hold a rate that
+            # conflicts with the rows we kept, so that hotel cannot be priced safely.
+            for hotel_id in sorted(suspects):
+                block(hotel_id, location, f"a rate row has the malformed hotel id {raw_id!r}")
+            continue
+        issues.add(
+            ImportIssueCode.UNPARSEABLE_CELL,
+            IssueSeverity.WARNING,
+            location,
+            f"invalid hotel id {raw_id!r} matches no known hotel; row ignored",
+        )
     return tuple(rows), blocked
+
+
+def _edit_distance_at_most_one(a: str, b: str) -> bool:
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b, strict=True)) <= 1
+    short, long_ = sorted((a, b), key=len)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+def suspected_hotel_ids(raw_id: str, known: set[str]) -> set[str]:
+    """Known hotel ids a malformed id probably meant ("h03 ", "H 3", "HO3", "H033").
+
+    Case, spaces, dashes, look-alike letters and a missing leading zero are folded first;
+    otherwise every known id one edit away is a suspect.
+    """
+    folded = re.sub(r"[\s_\-.]", "", raw_id.upper())
+    if folded.startswith("H"):
+        folded = "H" + folded[1:].translate(_DIGIT_LOOKALIKES)
+    if m := re.fullmatch(r"H(\d{1,2})", folded):
+        return {f"H{int(m.group(1)):02d}"}
+    return {k for k in known if _edit_distance_at_most_one(folded, k)} if folded else set()
