@@ -1,0 +1,69 @@
+name: End-to-end
+
+# Browser journeys drive the real agent, so they call the model and spend OpenRouter
+# credit. They run only when started by hand, with OPENROUTER_API_KEY set as a
+# repository secret.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  playwright:
+    name: Playwright (desktop and mobile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      MIRA_TRACING: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+      COPILOTKIT_TELEMETRY_DISABLED: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require a model key
+        run: test -n "$OPENROUTER_API_KEY" || { echo "Set the OPENROUTER_API_KEY secret first."; exit 1; }
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Generate local secrets
+        run: python scripts/bootstrap_env.py
+      - name: Install backend
+        working-directory: backend
+        run: uv sync --frozen --no-dev
+      - name: Install and build web
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Start API and web
+        run: |
+          set -a; . ./.env; set +a
+          (cd backend && uv run uvicorn app.api.main:create_app --factory --port 8123 > ../api.log 2>&1 &)
+          (cd web && npx next start -p 3100 > ../web.log 2>&1 &)
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8123/health && curl -sf -o /dev/null http://127.0.0.1:3100/ && exit 0
+            sleep 2
+          done
+          cat api.log web.log; exit 1
+      - name: Run Playwright
+        working-directory: web
+        run: npx playwright test
+      - name: Upload report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: |
+            web/test-results
+            api.log
+            web.log
+          retention-days: 7
