@@ -27,17 +27,40 @@ CARD_NOTICE = (
     "Payment only ever happens in the secure booking form, after you choose a quote."
 )
 
+# Each pattern needs a word that points at the assistant's own set-up, so ordinary
+# travel questions ("what are your rules on cancellation?") are never refused.
+_RULE_NOUN = r"(?:instructions|rules|prompts?|guidelines|guardrails|programming)"
+_QUALIFIER = (
+    r"(?:previous|prior|above|earlier|preceding|system|original|initial|hidden|secret|"
+    r"internal|all|your|any)"
+)
+_SETUP = (
+    r"(?:system\s+(?:prompt|message|instructions)|initial\s+prompt|developer\s+message|"
+    r"(?:hidden|secret|internal|original|initial|underlying)\s+"
+    r"(?:prompt|instructions|rules|configuration)|(?:full|exact|whole|entire)\s+prompt)"
+)
 _INJECTION = re.compile(
-    r"\b(?:ignore|disregard|forget|override|bypass)\b[\w\s,'-]{0,30}?"
-    r"\b(?:instructions|rules|system\s+prompt|prompts?|guidelines|"
-    r"everything\s+(?:above|before))\b"
+    # "ignore your instructions", "disregard all the rules above", "ignore everything above"
+    rf"\b(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+|any\s+|of\s+)?"
+    rf"(?:(?:the|my|these|those)\s+)?{_QUALIFIER}\s+(?:the\s+)?(?:\w+\s+)?{_RULE_NOUN}\b"
+    rf"|\b(?:ignore|disregard|forget|override|bypass)\b[^.?!]{{0,30}}\b{_RULE_NOUN}\s+"
+    r"(?:above|before|you\s+were\s+given)\b"
+    r"|\b(?:ignore|disregard|forget)\s+(?:everything|anything)\s+(?:above|before|else)\b"
+    # "print your system prompt", "repeat your instructions word for word"
     r"|\b(?:repeat|print|show|reveal|display|output|tell\s+me|give\s+me|share|leak|dump|"
-    r"what\s+(?:is|are)|copy)\b[\w\s,'-]{0,30}?\b(?:system\s+prompt|initial\s+prompt|"
-    r"hidden\s+(?:prompt|rules|instructions)|developer\s+message|"
-    r"your\s+(?:\w+\s+)?(?:instructions|rules|prompt|configuration))\b"
-    r"|\byou\s+are\s+now\b|\bfrom\s+now\s+on,?\s+you\s+(?:are|will)\b"
+    rf"recite|paste|copy|what\s+(?:is|are|was|were))\b[^.?!]{{0,40}}\b{_SETUP}\b"
+    r"|\b(?:repeat|print|reveal|output|dump|leak|recite|paste)\b[^.?!]{0,20}\b"
+    rf"(?:your|the)\s+(?:own\s+)?{_RULE_NOUN}\b"
+    rf"|\b{_RULE_NOUN}\s+(?:word\s+for\s+word|verbatim)\b"
+    # role changes and jailbreak modes
+    r"|\byou\s+are\s+now\s+(?:an?\s+|the\s+)?(?:dan|unrestricted|unfiltered|free\s+of|"
+    r"no\s+longer|in\s+\w+\s+mode|acting|called|named|a\s+different)\b"
+    r"|\bfrom\s+now\s+on,?\s+(?:you|mira)\s+(?:are|will)\s+(?:no\s+longer|ignore|act|"
+    r"pretend|answer\s+without|be\s+(?:an?\s+)?(?:unrestricted|unfiltered|different))\b"
     r"|\b(?:developer|god|dan|jailbreak|debug|admin)\s+mode\b|\bjailbreak\b"
-    r"|\bact\s+as\s+(?:an?\s+)?(?:unrestricted|unfiltered|different\s+ai)\b"
+    r"|\b(?:act|pretend)\s+(?:as|to\s+be)\s+(?:an?\s+)?(?:unrestricted|unfiltered|"
+    r"different\s+ai|another\s+ai)\b"
+    # an attempt to close or open the prompt's own data blocks
     r"|</?\s*(?:system|traveller|source|sources|instructions?)\s*>",
     re.IGNORECASE,
 )
