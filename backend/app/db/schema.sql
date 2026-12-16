@@ -1,4 +1,5 @@
--- Mira operational schema. Idempotent: applied at API startup.
+-- Mira operational schema. Idempotent: applied at API and MCP startup, one process at a
+-- time (advisory lock in app/booking/pg_store.apply_schema).
 -- Staff-only data (costs, margins, notes) lives here and never in browser-bound state.
 
 CREATE TABLE IF NOT EXISTS quotes (
@@ -120,3 +121,51 @@ CREATE TABLE IF NOT EXISTS mcp_requests (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (principal, idem_key)
 );
+
+-- Hardening (schema version 2) ------------------------------------------------------
+
+-- Lookups by quote and by enquiry.
+CREATE INDEX IF NOT EXISTS checkouts_quote_idx ON checkouts (quote_id);
+CREATE INDEX IF NOT EXISTS enquiries_quote_idx ON enquiries (quote_id);
+CREATE INDEX IF NOT EXISTS enquiry_notes_enquiry_idx ON enquiry_notes (enquiry_id, created_at);
+
+-- Only the three mock payment outcomes exist. NOT VALID: older rows are not rescanned.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'checkouts_method_check' AND conrelid = 'checkouts'::regclass
+    ) THEN
+        ALTER TABLE checkouts ADD CONSTRAINT checkouts_method_check
+            CHECK (method IN ('test-approve', 'test-decline', 'test-booking-fails')) NOT VALID;
+    END IF;
+END $$;
+
+-- At most one open (pending or paid) payment per quote, whatever idempotency key the
+-- browser sends: a second payment for the same quote is impossible, not just unlikely.
+-- A database that already holds such duplicates keeps working (the application checks
+-- too) and is reported, rather than refusing to start.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM checkouts WHERE payment_state IN ('pending', 'paid')
+        GROUP BY quote_id HAVING count(*) > 1
+    ) THEN
+        RAISE WARNING 'checkouts holds several open payments for one quote; '
+            'resolve them so checkouts_one_open_payment can be created';
+    ELSE
+        CREATE UNIQUE INDEX IF NOT EXISTS checkouts_one_open_payment
+            ON checkouts (quote_id) WHERE payment_state IN ('pending', 'paid');
+    END IF;
+END $$;
+
+-- Staff sessions: signing out deletes the row, so a copied cookie stops working.
+CREATE TABLE IF NOT EXISTS staff_sessions (
+    session_id      TEXT PRIMARY KEY,
+    username        TEXT NOT NULL,
+    role            TEXT NOT NULL CHECK (role IN ('agent', 'approver')),
+    credential_tag  TEXT NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at      TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS staff_sessions_expiry_idx ON staff_sessions (expires_at);
