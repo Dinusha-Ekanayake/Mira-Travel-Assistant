@@ -239,6 +239,7 @@ def test_suspected_hotel_ids() -> None:
     assert suspected_hotel_ids("X03", known) == {"H03"}  # one substitution away
     assert suspected_hotel_ids("", known) == set()
     assert suspected_hotel_ids("Suisse", known) == set()
+    assert suspected_hotel_ids("h07", known) == set()  # no such hotel: warn, block nothing
 
 
 @pytest.mark.dataset

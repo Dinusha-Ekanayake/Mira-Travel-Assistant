@@ -323,5 +323,6 @@ def suspected_hotel_ids(raw_id: str, known: set[str]) -> set[str]:
     if folded.startswith("H"):
         folded = "H" + folded[1:].translate(_DIGIT_LOOKALIKES)
     if m := re.fullmatch(r"H(\d{1,2})", folded):
-        return {f"H{int(m.group(1)):02d}"}
+        # Only a hotel the sheet actually rates can be blocked; anything else just warns.
+        return {f"H{int(m.group(1)):02d}"} & known
     return {k for k in known if _edit_distance_at_most_one(folded, k)} if folded else set()
