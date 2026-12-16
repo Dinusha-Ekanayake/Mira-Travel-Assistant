@@ -27,7 +27,9 @@ _COMPUTED = {"balance_usd"}
 async def apply_schema(pool: AsyncConnectionPool[Any]) -> None:
     sql = resources.files("app.db").joinpath("schema.sql").read_text(encoding="utf-8")
     async with pool.connection() as conn:
-        await conn.execute(sql)  # trusted DDL shipped with the package
+        # Trusted DDL shipped with the package. It holds several statements, so it must not
+        # be sent as a prepared statement (the app pool prepares every query).
+        await conn.execute(sql, prepare=False)
 
 
 def _quote_from_row(row: dict[str, Any]) -> SavedQuote:
