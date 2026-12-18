@@ -7,7 +7,7 @@ import time
 import pytest
 
 from app.content.catalogue import Catalogue
-from app.content.parser import ContentParseError, _Issues, parse_text
+from app.content.parser import ContentIssueLog, ContentParseError, parse_text
 from app.studio.models import RevisionStatus
 from app.studio.repo import InMemoryStudioRepo, StaleRevisionError
 from app.studio.service import BlockedError, StudioService
@@ -49,7 +49,7 @@ def test_yaml_aliases_are_rejected_quickly() -> None:
     # H1: a small document whose aliases would expand exponentially.
     started = time.monotonic()
     with pytest.raises(ContentParseError, match="anchors and aliases"):
-        parse_text(ALIAS_BOMB, "studio/T17.md", _Issues())
+        parse_text(ALIAS_BOMB, "studio/T17.md", ContentIssueLog())
     assert time.monotonic() - started < 1
 
 
@@ -60,7 +60,7 @@ def test_yaml_aliases_are_rejected_quickly() -> None:
 def test_front_matter_types_are_enforced(field: str, value: str) -> None:
     markdown = _with_field(NEW_TOUR, field, value)
     with pytest.raises(ContentParseError):
-        parse_text(markdown, "studio/T17.md", _Issues())
+        parse_text(markdown, "studio/T17.md", ContentIssueLog())
 
 
 def test_alias_bomb_draft_is_blocked_not_hung(studio: StudioService) -> None:

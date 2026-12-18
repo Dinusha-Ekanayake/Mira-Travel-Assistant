@@ -17,6 +17,21 @@ class StaleRevisionError(RuntimeError):
     """The revision changed since it was read; the caller should reload and retry."""
 
 
+class LiveRevisionChangedError(StaleRevisionError):
+    """The document's live revision is not the one the caller expected."""
+
+
+class AnyLive:
+    """Sentinel: ``make_live`` does not check which revision is live now."""
+
+    def __repr__(self) -> str:
+        return "ANY_LIVE"
+
+
+ANY_LIVE = AnyLive()
+ExpectedLive = str | None | AnyLive
+
+
 class StudioRepo(Protocol):
     async def insert(self, revision: Revision) -> Revision: ...
 
@@ -41,11 +56,19 @@ class StudioRepo(Protocol):
         given, still has ``expected_markdown``)."""
         ...
 
-    async def make_live(self, revision: Revision, *, expected: RevisionStatus | None) -> Revision:
+    async def make_live(
+        self,
+        revision: Revision,
+        *,
+        expected: RevisionStatus | None,
+        expected_live: ExpectedLive = ANY_LIVE,
+    ) -> Revision:
         """Store ``revision`` (status PUBLISHED) and supersede the previous live one.
 
         ``expected`` is the stored status the revision must still have, or None when the
-        revision is new (a rollback copy)."""
+        revision is new (a rollback copy). ``expected_live`` is the revision id that must
+        be live now (None: no studio revision is live); the check and the swap happen
+        together, so two approvals cannot both publish over the same page."""
         ...
 
     async def remove_live(self, doc_id: str) -> Revision | None:
@@ -109,8 +132,25 @@ class InMemoryStudioRepo:
             self._revisions[revision.revision_id] = revision
             return revision
 
-    async def make_live(self, revision: Revision, *, expected: RevisionStatus | None) -> Revision:
+    async def make_live(
+        self,
+        revision: Revision,
+        *,
+        expected: RevisionStatus | None,
+        expected_live: ExpectedLive = ANY_LIVE,
+    ) -> Revision:
         async with self._lock:
+            if not isinstance(expected_live, AnyLive):
+                live = next(
+                    (
+                        r.revision_id
+                        for r in self._revisions.values()
+                        if r.doc_id == revision.doc_id and r.status is RevisionStatus.PUBLISHED
+                    ),
+                    None,
+                )
+                if live != expected_live:
+                    raise LiveRevisionChangedError(f"{revision.doc_id} live revision is {live}")
             if expected is None:
                 if revision.revision_id in self._revisions:
                     raise StaleRevisionError("revision already exists")

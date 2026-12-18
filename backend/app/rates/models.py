@@ -6,6 +6,7 @@ so a staff member can trace any price back to the source sheet.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
@@ -50,6 +51,12 @@ class ImportIssueCode(StrEnum):
     TOUR_DATA_INCONSISTENT = "tour_data_inconsistent"
     ZERO_RATE = "zero_rate"
     HOTEL_BLOCKED = "hotel_blocked"
+    TOUR_NOT_LAUNCHED = "tour_not_launched"
+
+
+# A costing note such as "New version – not launched yet": the row is a sales draft, so
+# it must not produce a price even if the tour page is published by mistake.
+_NOT_LAUNCHED = re.compile(r"\b(?:not\s+(?:yet\s+)?launched|unlaunched|pre-?launch)\b", re.I)
 
 
 class ImportIssue(_Frozen):
@@ -93,6 +100,11 @@ class TourRate(_Frozen):
     hotel_ids: tuple[str, ...]
     notes: str | None = None
     provenance: dict[str, str]
+
+    @property
+    def not_launched(self) -> bool:
+        """The workbook note marks this costing row as not launched yet."""
+        return bool(self.notes and _NOT_LAUNCHED.search(self.notes))
 
 
 class HotelRate(_Frozen):

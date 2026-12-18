@@ -1,13 +1,15 @@
 "use client";
 
 import { createCatalog } from "@copilotkit/a2ui-renderer";
-import { AlertTriangle, CheckCircle2, FileText, Info, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, XCircle } from "lucide-react";
 
 import { BookingForm } from "./components/BookingForm";
+import { ItineraryDay } from "./components/ItineraryDay";
 import { HandoffNotice, SourceCitation } from "./components/Notices";
 import { PriceBreakdown } from "./components/PriceBreakdown";
+import { TourCard } from "./components/TourCard";
 import { TravellerPicker } from "./components/TravellerPicker";
-import { MIRA_CATALOG_ID, miraDefinitions } from "./definitions";
+import { MIRA_CATALOG_ID, checkedBookingForm, checkedPriceBreakdown, miraDefinitions } from "./definitions";
 
 const TONE_ICON = {
   info: Info,
@@ -20,33 +22,42 @@ function callable(action: unknown): (() => void) | undefined {
   return typeof action === "function" ? (action as () => void) : undefined;
 }
 
+type Dispatch = ((action: unknown) => void) | undefined;
+
+/** Send an action to the agent; rejects when it could not be dispatched. */
+async function dispatchEvent(dispatch: Dispatch, name: string, context: Record<string, string | number>) {
+  if (!dispatch) throw new Error("actions are not available here");
+  // The renderer types dispatch as void, but it returns the dispatch promise.
+  await (dispatch({ event: { name, context } }) as unknown);
+}
+
+/** Shown in place of a card whose figures do not add up: never show a doubtful price. */
+function Unavailable({ what }: { what: string }) {
+  return (
+    <div className="mira-status" data-tone="warning" role="status">
+      <AlertTriangle size={18} aria-hidden="true" />
+      <div>
+        <p className="mira-status-title">I can&apos;t show this {what}</p>
+        <p className="mira-status-body">Something in it doesn&apos;t add up. Please ask me again and I&apos;ll redo it.</p>
+      </div>
+    </div>
+  );
+}
+
 export const miraCatalog = createCatalog(
   miraDefinitions,
   {
     TourCard: ({ props }) => (
-      <article className="mira-card" data-accent={props.accent} aria-labelledby={`tour-${props.tourId}`}>
-        <span className="mira-accent-bar" aria-hidden="true" />
-        <div className="mira-card-body">
-          <p className="mira-meta">
-            {props.category ? <span>{props.category}</span> : null}
-            <span>{props.duration}</span>
-          </p>
-          <h3 id={`tour-${props.tourId}`} className="mira-title">
-            {props.title}
-          </h3>
-          <p className="mira-summary">{props.summary}</p>
-          {/* The id stays available for staff and tests; travellers see what it is. */}
-          <p className="mira-source" data-source-id={props.sourceId} title={props.sourceId}>
-            <FileText size={14} aria-hidden="true" />
-            <span>From our published tour page</span>
-          </p>
-          {callable(props.action) ? (
-            <button type="button" className="mira-primary" onClick={callable(props.action)}>
-              Choose this tour
-            </button>
-          ) : null}
-        </div>
-      </article>
+      <TourCard
+        tourId={props.tourId}
+        title={props.title}
+        duration={props.duration}
+        category={props.category}
+        summary={props.summary}
+        accent={props.accent}
+        sourceId={props.sourceId}
+        onChoose={callable(props.action)}
+      />
     ),
     StatusMessage: ({ props }) => {
       const Icon = TONE_ICON[props.tone];
@@ -74,23 +85,38 @@ export const miraCatalog = createCatalog(
         startDate={props.startDate}
         askDate={props.askDate}
         submitLabel={props.submitLabel}
-        onSubmit={(values) => dispatch?.({ event: { name: "submit_party", context: values } })}
+        onSubmit={(values) => dispatchEvent(dispatch, "submit_party", values)}
       />
     ),
-    PriceBreakdown: ({ props }) => (
-      <PriceBreakdown
-        quoteId={props.quoteId}
+    PriceBreakdown: ({ props }) => {
+      if (!checkedPriceBreakdown.safeParse(props).success) return <Unavailable what="quote" />;
+      return (
+        <PriceBreakdown
+          quoteId={props.quoteId}
+          tourName={props.tourName}
+          startDate={props.startDate}
+          endDate={props.endDate}
+          travellers={props.travellers}
+          priceUsd={props.priceUsd}
+          depositUsd={props.depositUsd}
+          balanceUsd={props.balanceUsd}
+          balanceDueDate={props.balanceDueDate}
+          paymentTerms={props.paymentTerms}
+          yearInferred={props.yearInferred}
+          onBook={callable(props.action)}
+        />
+      );
+    },
+    ItineraryDay: ({ props }) => (
+      <ItineraryDay
+        tourId={props.tourId}
         tourName={props.tourName}
-        startDate={props.startDate}
-        endDate={props.endDate}
-        travellers={props.travellers}
-        priceUsd={props.priceUsd}
-        depositUsd={props.depositUsd}
-        balanceUsd={props.balanceUsd}
-        balanceDueDate={props.balanceDueDate}
-        paymentTerms={props.paymentTerms}
-        yearInferred={props.yearInferred}
-        onBook={callable(props.action)}
+        day={props.day}
+        title={props.title}
+        summary={props.summary}
+        meals={props.meals}
+        accommodation={props.accommodation}
+        sourceId={props.sourceId}
       />
     ),
     HandoffNotice: ({ props }) => (
@@ -103,14 +129,18 @@ export const miraCatalog = createCatalog(
       />
     ),
     SourceCitation: ({ props }) => <SourceCitation sources={props.sources} />,
-    BookingForm: ({ props }) => (
-      <BookingForm
-        quoteId={props.quoteId}
-        tourName={props.tourName}
-        payNowUsd={props.payNowUsd}
-        paymentTerms={props.paymentTerms}
-      />
-    ),
+    BookingForm: ({ props, dispatch }) => {
+      if (!checkedBookingForm.safeParse(props).success) return <Unavailable what="booking form" />;
+      return (
+        <BookingForm
+          quoteId={props.quoteId}
+          tourName={props.tourName}
+          payNowUsd={props.payNowUsd}
+          paymentTerms={props.paymentTerms}
+          onBookQuote={dispatch ? (quoteId) => dispatchEvent(dispatch, "book_quote", { quoteId }) : undefined}
+        />
+      );
+    },
   },
   { catalogId: MIRA_CATALOG_ID, protocolVersion: "v0.9", includeBasicCatalog: false },
 );

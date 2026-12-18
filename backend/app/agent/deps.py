@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.agent.jev import JevClient
 from app.booking.store import QuoteStore
 from app.clock import Clock
 from app.content.catalogue import Catalogue
@@ -22,6 +23,7 @@ class GraphDeps:
     store: QuoteStore
     pricing_settings: RateSettings | None = None  # demo override; None = workbook
     visitors: VisitorStore = field(default_factory=InMemoryVisitorStore)
+    jev: JevClient | None = None  # optional tie-breaker for ambiguous matches; off by default
 
     @property
     def public_tour_ids(self) -> frozenset[str]:

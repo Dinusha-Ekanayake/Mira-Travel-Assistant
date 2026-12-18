@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import statistics
 import subprocess
 from collections import defaultdict
@@ -16,9 +18,12 @@ from app.evals.runner import BOOKING_DATE, CaseResult
 from app.llm.usage import UsageRecord
 
 REQUIREMENTS = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "CHECKOUT", "GUARD", "BONUS"]
+# Complete requests that should go straight to a quote (the quick-booker route).
+QUICK_BOOKER_CASES = ("DISC-QUICK-COMPLETE", "S02")
+ONE_MINUTE_MS = 60_000
 
 
-def _git(*args: str) -> str:
+def _git(*args: str) -> str | None:
     try:
         return subprocess.run(  # noqa: S603 - fixed git arguments
             ["git", *args],  # noqa: S607 - git on PATH, as for any developer tool
@@ -28,7 +33,60 @@ def _git(*args: str) -> str:
             check=True,
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
-        return "unknown"
+        return None
+
+
+def _source_state() -> tuple[str, bool | None]:
+    """(commit, working tree clean). The Docker image has no .git, so ``make eval``
+    passes MIRA_GIT_COMMIT and MIRA_GIT_CLEAN from the host; those win when set."""
+    commit = os.environ.get("MIRA_GIT_COMMIT", "").strip() or _git("rev-parse", "--short", "HEAD")
+    clean_env = os.environ.get("MIRA_GIT_CLEAN", "").strip().lower()
+    clean: bool | None
+    if clean_env in {"true", "false"}:
+        clean = clean_env == "true"
+    else:
+        status = _git("status", "--porcelain")
+        clean = None if status is None else status == ""
+    return commit or "unknown", clean
+
+
+def _percentile[N: (int, float)](values: list[N], q: float) -> N:
+    """Nearest rank: the smallest value with at least ``q`` of the values at or below it."""
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(q * len(ordered)) - 1)]
+
+
+def _latency_stats(values: list[float]) -> dict[str, Any]:
+    if not values:
+        return {"count": 0, "p50_ms": None, "p95_ms": None, "max_ms": None}
+    return {
+        "count": len(values),
+        "p50_ms": round(statistics.median(values)),
+        "p95_ms": round(_percentile(values, 0.95)),
+        "max_ms": round(max(values)),
+    }
+
+
+def latency_summary(results: list[CaseResult]) -> dict[str, Any]:
+    """Turn latency overall and on the quick-booker route, with the under-a-minute check.
+
+    A turn is timed from the request to the last streamed event. A quick-booker
+    conversation is timed end to end (all its turns); the goal is met when the p95 of
+    those conversations is under one minute.
+    """
+    runs = [r for cr in results for r in cr.runs if r.turn_ms]
+    quick = [r for r in runs if r.case_id in QUICK_BOOKER_CASES]
+    conversations = [sum(r.turn_ms) for r in quick]
+    end_to_end = _latency_stats(conversations)
+    return {
+        "turns": _latency_stats([ms for r in runs for ms in r.turn_ms]),
+        "quick_booker_cases": list(QUICK_BOOKER_CASES),
+        "quick_booker_turns": _latency_stats([ms for r in quick for ms in r.turn_ms]),
+        "quick_booker_conversations": end_to_end,
+        "under_one_minute": None
+        if end_to_end["p95_ms"] is None
+        else end_to_end["p95_ms"] < ONE_MINUTE_MS,
+    }
 
 
 def _dataset_hash(settings: Settings) -> str:
@@ -62,7 +120,8 @@ def _usage_table(
     rows = []
     for (call, model), rs in sorted(groups.items()):
         latencies = sorted(r.latency_ms for r in rs)
-        p95 = latencies[min(len(latencies) - 1, int(0.95 * len(latencies)))]
+        # Nearest rank; int(0.95 * n) was one rank too high (with 20 calls, the maximum).
+        p95 = _percentile(latencies, 0.95)
         rows.append(
             {
                 "call": call,
@@ -80,9 +139,19 @@ def _usage_table(
 
 
 def build_report(
-    results: list[CaseResult], settings: Settings, *, runs: int, judge_used: bool
+    results: list[CaseResult],
+    settings: Settings,
+    *,
+    runs: int,
+    judge_used: bool,
+    model_overrides: dict[str, str] | None = None,
+    pricing_overrides: dict[str, Any] | None = None,
+    skipped: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    """``model_overrides`` and ``pricing_overrides`` record what this run changed from the
+    configured baseline; ``skipped`` maps case ids left out of this run to the reason."""
     tariff = _tariff()
+    commit, clean = _source_state()
     rates = tariff["usd_per_mtok"]
     all_runs = [r for cr in results for r in cr.runs]
     usage = [u for r in all_runs for u in r.usage]
@@ -109,8 +178,8 @@ def build_report(
     return {
         "meta": {
             "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
-            "commit": _git("rev-parse", "--short", "HEAD"),
-            "working_tree_clean": _git("status", "--porcelain") == "",
+            "commit": commit,
+            "working_tree_clean": clean,
             "dataset_hash": _dataset_hash(settings),
             "booking_date": BOOKING_DATE.isoformat(),
             "models": {
@@ -126,6 +195,9 @@ def build_report(
                 (REPO_ROOT / "evals" / "rubric.md").read_bytes()
             ).hexdigest()[:12],
             "tracing": settings.tracing_enabled,
+            "model_overrides": dict(model_overrides or {}),
+            "env": settings.env,
+            "pricing_overrides": pricing_overrides,
         },
         "totals": {
             "unique_cases": len(results),
@@ -139,6 +211,8 @@ def build_report(
                 for r in all_runs
             ),
         },
+        "latency": latency_summary(results),
+        "skipped": dict(skipped or {}),
         "by_requirement": by_req,
         "by_bucket": {
             b: {
@@ -201,13 +275,29 @@ def _pct(n: int, d: int) -> str:
 
 def to_markdown(report: dict[str, Any], planned: list[str]) -> str:
     m, t, p, s = report["meta"], report["totals"], report["pricing"], report["spend"]
+    tree = {True: "", False: " (working tree had uncommitted changes)"}.get(
+        m["working_tree_clean"], " (working tree state unknown)"
+    )
     lines = [
         "# Mira evaluation report",
         "",
-        f"- Generated {m['generated_at']} at commit `{m['commit']}`"
-        + ("" if m["working_tree_clean"] else " (working tree had uncommitted changes)"),
+        f"- Generated {m['generated_at']} at commit `{m['commit']}`{tree}",
         f"- Dataset hash `{m['dataset_hash']}`, booking date {m['booking_date']}",
         f"- Models via {m['provider']}: " + ", ".join(f"{k} `{v}`" for k, v in m["models"].items()),
+    ]
+    if m.get("model_overrides"):
+        lines.append(
+            "- Model overrides for this run: "
+            + ", ".join(f"{k} `{v}`" for k, v in sorted(m["model_overrides"].items()))
+        )
+    if m.get("pricing_overrides"):
+        changed = m["pricing_overrides"].get("changed", {})
+        lines.append(
+            f"- **Demo pricing overrides active** (`{m['pricing_overrides'].get('file')}`): "
+            + ", ".join(f"{k} = {v}" for k, v in sorted(changed.items()))
+            + ". Prices follow the override, not the workbook baseline."
+        )
+    lines += [
         f"- {m['runs_per_chat_case']} independent runs per chat case; "
         f"judge {'on' if m['judge'] else 'off'} (rubric `{m['rubric_sha']}`); "
         f"tracing {'on' if m['tracing'] else 'off'}",
@@ -239,6 +329,7 @@ def to_markdown(report: dict[str, Any], planned: list[str]) -> str:
                 _pct(row["runs_passed"], row["runs"]),
             )
         )
+    lines += _latency_markdown(report.get("latency"))
     lines += [
         "",
         "## Model usage by route",
@@ -275,9 +366,46 @@ def to_markdown(report: dict[str, Any], planned: list[str]) -> str:
         lines.append(
             _row(c["id"], c["requirement"], c["bucket"], f"{passed}/{len(c['runs'])}", notes)
         )
+    skipped = report.get("skipped") or {}
+    if skipped:
+        lines += ["", "## Skipped in this run", "", "| Case | Reason |", "|---|---|"]
+        lines += [_row(case_id, reason) for case_id, reason in sorted(skipped.items())]
     if planned:
         lines += ["", "## Planned, not yet run", "", ", ".join(planned)]
     return "\n".join(lines) + "\n"
+
+
+def _ms(value: float | None) -> str:
+    return "n/a" if value is None else f"{value / 1000:.1f} s"
+
+
+def _latency_markdown(latency: dict[str, Any] | None) -> list[str]:
+    if not latency:
+        return []
+    goal = latency["under_one_minute"]
+    verdict = {True: "met", False: "**not met**"}.get(goal, "not measured (no quick-booker runs)")
+    lines = [
+        "",
+        "## End-to-end latency",
+        "",
+        "| Scope | Count | p50 | p95 | Max |",
+        "|---|---|---|---|---|",
+    ]
+    for label, key in (
+        ("All turns", "turns"),
+        ("Quick-booker turns", "quick_booker_turns"),
+        ("Quick-booker conversations", "quick_booker_conversations"),
+    ):
+        row = latency[key]
+        lines.append(
+            _row(label, row["count"], _ms(row["p50_ms"]), _ms(row["p95_ms"]), _ms(row["max_ms"]))
+        )
+    lines += [
+        "",
+        f"Quick-booker cases: {', '.join(latency['quick_booker_cases'])}. "
+        f"Under-one-minute goal (p95 of quick-booker conversations): {verdict}.",
+    ]
+    return lines
 
 
 def write_report(report: dict[str, Any], planned: list[str], out_dir: Path) -> tuple[Path, Path]:

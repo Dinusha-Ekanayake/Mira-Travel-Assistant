@@ -7,6 +7,9 @@ export function proxy(request: NextRequest) {
   const response = NextResponse.next();
   if (!verifyVisitorCookie(request.cookies.get(VISITOR_COOKIE)?.value)) {
     response.headers.append("set-cookie", visitorCookieHeader(newVisitor().cookie));
+    // The page itself is static and publicly cacheable; a response carrying a fresh
+    // visitor cookie must never be stored by a shared cache and replayed to others.
+    response.headers.set("cache-control", "private, no-store");
   }
   return response;
 }

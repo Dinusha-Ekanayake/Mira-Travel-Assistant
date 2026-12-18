@@ -9,13 +9,17 @@ export const MIRA_CATALOG_ID = "https://ceylon-compass.example/a2ui/catalogs/mir
 export const ACCENTS = ["teal", "leaf", "sun", "sky", "coral"] as const;
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+// Contract 1: tour ids are "T" and two or three digits everywhere.
+export const TOUR_ID = /^T\d{2,3}$/;
+const tourId = z.string().regex(TOUR_ID);
+const quoteId = z.string().regex(/^Q-[A-Z0-9]{6,20}$/);
 
 export const miraDefinitions = {
   TourCard: {
     description: "A published tour from the Ceylon Compass catalogue, with its source.",
     props: z
       .object({
-        tourId: z.string().regex(/^T\d{2}$/),
+        tourId,
         title: z.string().min(1).max(120),
         duration: z.string().max(40),
         category: z.string().max(40).optional(),
@@ -55,8 +59,8 @@ export const miraDefinitions = {
     description: "A stored quote: price, deposit and balance only.",
     props: z
       .object({
-        quoteId: z.string().regex(/^Q-[A-Z0-9]{6,20}$/),
-        tourId: z.string().regex(/^T\d{2}$/),
+        quoteId,
+        tourId,
         tourName: z.string().max(120),
         startDate: isoDate,
         endDate: isoDate,
@@ -87,10 +91,25 @@ export const miraDefinitions = {
     description: "Contact details and a test payment, posted straight to checkout.",
     props: z
       .object({
-        quoteId: z.string().regex(/^Q-[A-Z0-9]{6,20}$/),
-        tourName: z.string().max(120),
-        payNowUsd: z.number().int().positive(),
+        quoteId,
+        tourName: z.string().min(1).max(120),
+        payNowUsd: z.number().int().positive().max(1_000_000),
         paymentTerms: z.enum(["full", "deposit"]),
+      })
+      .strict(),
+  },
+  ItineraryDay: {
+    description: "One day of a published tour's itinerary, exactly as the published page has it.",
+    props: z
+      .object({
+        tourId,
+        tourName: z.string().min(1).max(120),
+        day: z.number().int().min(1).max(30),
+        title: z.string().min(1).max(120),
+        summary: z.string().max(400).optional(),
+        meals: z.string().max(80).optional(),
+        accommodation: z.string().max(120).optional(),
+        sourceId: z.string().max(80),
       })
       .strict(),
   },
@@ -114,3 +133,45 @@ export const miraDefinitions = {
       .strict(),
   },
 } satisfies CatalogDefinitions;
+
+// --- Cross-field checks ------------------------------------------------------------
+// The renderer library needs plain object schemas above, so the checks that span
+// several fields live here and run in the renderers before anything is shown. Unknown
+// keys (the resolved action, binding setters) are stripped, not rejected.
+
+function isCalendarDate(iso: string): boolean {
+  const [year, month, day] = iso.split("-").map(Number);
+  const value = new Date(Date.UTC(year, month - 1, day));
+  return value.getUTCFullYear() === year && value.getUTCMonth() === month - 1 && value.getUTCDate() === day;
+}
+
+export const checkedPriceBreakdown = miraDefinitions.PriceBreakdown.props
+  .omit({ action: true })
+  .strip()
+  .superRefine((p, ctx) => {
+    for (const field of ["startDate", "endDate", "balanceDueDate"] as const) {
+      const value = p[field];
+      if (value !== undefined && !isCalendarDate(value)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: "not a calendar date" });
+      }
+    }
+    if (p.endDate < p.startDate) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["endDate"], message: "ends before it starts" });
+    }
+    if (p.depositUsd > p.priceUsd) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["depositUsd"], message: "deposit exceeds the price" });
+    }
+    const expectedBalance = p.paymentTerms === "full" ? 0 : p.priceUsd - p.depositUsd;
+    if (p.balanceUsd !== expectedBalance || p.balanceUsd !== p.priceUsd - p.depositUsd) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["balanceUsd"], message: "balance does not add up" });
+    }
+    if (p.paymentTerms === "full" && p.balanceDueDate !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["balanceDueDate"], message: "no balance is due" });
+    }
+  });
+
+export const checkedBookingForm = miraDefinitions.BookingForm.props.strip().superRefine((p, ctx) => {
+  if (!p.tourName.trim()) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["tourName"], message: "missing tour name" });
+  }
+});
