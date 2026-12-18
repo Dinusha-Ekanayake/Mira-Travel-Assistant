@@ -121,7 +121,8 @@ memory, per API process. The full behaviour is described in
 | `MIRA_AGENT_MAX_MESSAGES` | `200` | Most messages accepted in one chat request (`413` above it). |
 | `MIRA_AGENT_MAX_THREAD_ID_CHARS` | `128` | Longest accepted conversation id (`422` above it). |
 
-Each size cap must be at least 1024 bytes, and each count at least 1.
+Each size cap must be at least 1024 bytes, each rate and message count at least 1, and
+the thread id length at least 8.
 
 The web server has its own fixed cap of 64 KB on the bodies it forwards for checkout,
 consent and staff routes (`web/src/server/api.ts`). Chat requests go through the
@@ -199,5 +200,6 @@ these hold (`Settings.assert_production_safe`):
 | Both staff passwords are set, each with at least 12 characters | `MIRA_AGENT_PASSWORD must be set`, or `... must be at least 12 characters` |
 
 The full message starts with `unsafe production configuration:`. The bootstrap script
-generates 43-character secrets and 16-character passwords, which meet these rules. See
-[operations.md](operations.md) for the rest of the production checklist.
+generates 43-character secrets and 16-character passwords, which meet these rules. The
+rest of the production checklist is in [deployment.md](deployment.md#production-checklist),
+and secret rotation is in [operations.md](operations.md#rotating-secrets).
