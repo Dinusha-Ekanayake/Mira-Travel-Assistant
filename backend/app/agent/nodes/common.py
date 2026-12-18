@@ -113,6 +113,17 @@ async def show(
     return [request, result]
 
 
+def is_retry(state: MiraState) -> bool:
+    """A turn re-run for a message whose quote or enquiry was already saved.
+
+    Either the same message again (the run failed after the save), or the ``retry``
+    action for a turn that failed after saving (``retry_of`` names that message).
+    """
+    effects = state.get("effects_human_id")
+    turn = state.get("turn") or {}
+    return bool(effects) and effects in (turn.get("human_id"), turn.get("retry_of"))
+
+
 def saved_for(turn: dict[str, Any]) -> dict[str, Any]:
     """State marking that this turn's message already led to a saved quote or enquiry."""
     human_id = turn.get("human_id")

@@ -263,3 +263,61 @@ def test_expired_offer_stays_hidden_even_after_approval(
     text = run(studio.live_markdown("T14"))
     rev = run(studio.create_draft(AGENT, text, doc_id="T14"))
     assert "stays_hidden" in {f.code for f in rev.checks.findings}
+
+
+def _warnings(studio: StudioService, markdown: str, doc_id: str | None) -> dict[str, str]:
+    rev = run(studio.create_draft(AGENT, markdown, doc_id=doc_id))
+    return {f.code: f.message for f in rev.checks.findings if f.severity == "warn"}
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "\n![Nine Arch Bridge at dawn](images/ella-nine-arch.jpg)\n",
+        '\n<img src="https://photos.example.com/ella.webp" alt="Ella">\n',
+        "\nHero image: assets/ella-train.png\n",
+    ],
+)
+def test_staff_are_told_when_a_requested_image_is_unavailable(
+    studio: StudioService, image: str
+) -> None:
+    # STUDIO-IMAGE-UNAVAILABLE: the dataset supplies no photos (for example of Ella).
+    markdown = NEW_TOUR + image
+    warnings = _warnings(studio, markdown, None)
+    assert "image_unavailable" in warnings
+    assert "can't be shown" in warnings["image_unavailable"]
+    rev = run(studio.create_draft(AGENT, markdown, doc_id=None))
+    assert not rev.checks.blocked  # a warning: staff decide, the page can still be submitted
+
+
+def test_an_image_in_the_approved_assets_is_accepted(rate_book: RateBook) -> None:
+    from app.studio.checks import CheckContext, available_images, check_revision
+
+    assert available_images([Path("/nonexistent")]) == frozenset()
+    ctx = CheckContext(
+        existing_ids=frozenset(),
+        destination_slugs=frozenset({"kalpitiya"}),
+        rate_book=rate_book,
+        image_assets=frozenset({"photos/kalpitiya-lagoon.jpg"}),
+    )
+    for ref in ("photos/kalpitiya-lagoon.jpg", "./kalpitiya-lagoon.jpg"):
+        report, _ = check_revision(NEW_TOUR + f"\n![Lagoon]({ref})\n", editing=None, ctx=ctx)
+        assert "image_unavailable" not in {f.code for f in report.findings}
+    report, _ = check_revision(NEW_TOUR + "\n![Other](photos/ella.jpg)\n", editing=None, ctx=ctx)
+    assert "image_unavailable" in {f.code for f in report.findings}
+
+
+def test_new_factual_details_ask_for_evidence(studio: StudioService) -> None:
+    added = NEW_TOUR + "\nThe lagoon walk takes 3 hours and covers 12 km.\n"
+    warnings = _warnings(studio, added, None)
+    assert "facts_need_evidence" in warnings
+    assert "'3 hours'" in warnings["facts_need_evidence"]
+    assert "'12 km'" in warnings["facts_need_evidence"]
+    assert "facts_need_evidence" not in _warnings(studio, NEW_TOUR, None)
+
+
+def test_facts_already_on_the_live_page_need_no_new_evidence(studio: StudioService) -> None:
+    live = run(studio.live_markdown("T01"))
+    assert "facts_need_evidence" not in _warnings(studio, live + "\nA new paragraph.\n", "T01")
+    edited = live + "\nThe rock has 1,250 steps.\n"
+    assert "'1,250 steps'" in _warnings(studio, edited, "T01").get("facts_need_evidence", "")

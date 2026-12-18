@@ -14,7 +14,7 @@ from langchain_core.runnables import RunnableConfig
 
 from app.agent.deps import GraphDeps
 from app.agent.guardrails import CARD_NOTICE, INJECTION_REFUSAL
-from app.agent.nodes.common import get_trip, opening, say, show, thread_ref
+from app.agent.nodes.common import get_trip, is_retry, opening, say, show, thread_ref
 from app.agent.nodes.discovery import DATE_HELP
 from app.agent.nodes.pricing_node import price_card
 from app.agent.state import MiraState
@@ -77,8 +77,7 @@ async def _already_priced(
         messages.append(await say(f"{opening(turn)}{HANDED_OFF}", config))
         return {"messages": messages, "last_question": None}
     messages.append(await say(f"{opening(turn)}{QUOTE_STANDS}", config, tone="quote"))
-    retried = bool(turn.get("human_id")) and turn.get("human_id") == state.get("effects_human_id")
-    if turn.get("rule_change") or retried:
+    if turn.get("rule_change") or is_retry(state):
         year_inferred = get_trip(state).year_inferred
         messages += await show(
             f"quote-{saved.quote_id.lower()}",

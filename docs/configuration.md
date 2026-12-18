@@ -15,12 +15,36 @@ variables you are expected to edit.
 | `MIRA_LLM_BASE_URL` | `https://openrouter.ai/api` | Anthropic-compatible endpoint. |
 | `MIRA_MODEL_DEFAULT` | `anthropic/claude-sonnet-5.5` | Main model for replies. |
 | `MIRA_MODEL_FAST` | `anthropic/claude-haiku-5.5` | Router and other quick calls. |
-| `MIRA_MODEL_STRONG` | `anthropic/claude-opus-5.5` | Planner and harder turns. |
+| `MIRA_MODEL_STRONG` | `anthropic/claude-opus-5.5` | The evaluation judge, and complex answer turns when `MIRA_MODEL_COMPLEX_ROUTE=strong`. |
+| `MIRA_MODEL_COMPLEX_ROUTE` | `default` | Model for complex answer turns (comparisons between tours, long or multi-part questions): `default` keeps the default model; `strong` tries the strong model first and falls back to the default model if that call fails (recorded as `fallback_from=strong`). |
 | `MIRA_LLM_TIMEOUT_SECONDS` | `60` | Per-call timeout (up to 600). |
 | `MIRA_LLM_MAX_RETRIES` | `2` | Retries on transient errors (0 to 5). |
 
+A failed call on the fast model (the router) is retried once on the default model,
+recorded as `fallback_from=fast`. The planner itself makes no model call: custom trips are
+ranked by code and handed to a specialist.
+
 Model ids use OpenRouter naming. For the Anthropic API, use names such as
 `claude-sonnet-5-5`.
+
+## Jev (optional, off by default)
+
+Jev is a bounded judgment model reached over MCP. When it is enabled, Mira asks it to
+break a tie only when the normal matcher finds two or more eligible published tours and
+no clear winner. The request holds sanitized preferences (known destination ids, length,
+trip and traveller type, party counts) and public tour summaries, never names, contact
+details, dates or the traveller's own words. The answer must be one of the candidate
+tour ids or `abstain`; a timeout, an error, an abstention or any other answer leaves the
+normal matcher's choices in place. Jev never sets a price or publishes anything. Startup
+does not need any of these settings. Check the endpoint's handshake and data-handling
+terms before enabling it.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MIRA_JEV_ENABLED` | `false` | Turn the Jev tie-breaker on. Without `MIRA_JEV_URL` it stays off. |
+| `MIRA_JEV_URL` | none | Streamable HTTP address of the Jev MCP server. |
+| `MIRA_JEV_TOOL` | `decide` | Name of the MCP tool to call. |
+| `MIRA_JEV_TIMEOUT_SECONDS` | `3` | Whole-call timeout, connection included (up to 30). |
 
 ## Application
 
@@ -70,6 +94,7 @@ an oversized request gets `413`. Counters are kept in memory, per API process.
 | `MIRA_TRACING` | `true` | Turn Langfuse tracing on or off. Tracing is a no-op without keys. |
 | `LANGFUSE_BASE_URL` | `http://localhost:3200` | Langfuse API address (`LANGFUSE_HOST` also works). |
 | `LANGFUSE_UI_URL` | `http://localhost:3200` | Browsable address used for trace links. |
+| `MIRA_LANGFUSE_PROJECT_ID` | `mira` | Langfuse project id used to build links to traces. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | none | Project keys, generated for the bundled stack. |
 | `COMPOSE_PROFILES` | `tracing` | Set to empty to start Docker Compose without the Langfuse services. |
 

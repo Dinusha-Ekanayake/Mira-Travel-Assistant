@@ -43,6 +43,7 @@ class FakeLLM:
 
     scripts: dict[str, Script] = field(default_factory=dict)
     calls: list[tuple[str, str]] = field(default_factory=list)
+    routes: list[tuple[str, str]] = field(default_factory=list)  # (call name, route asked for)
     prompts: list[str] = field(default_factory=list)  # the full user content of each call
     traced: list[dict[str, Any]] = field(default_factory=list)  # what the span would record
     traced_inputs: list[dict[str, Any]] = field(default_factory=list)
@@ -66,6 +67,7 @@ class FakeLLM:
         content = str(messages[-1]["content"])
         text = content.split("<traveller>", 1)[-1].split("</traveller>", 1)[0]
         self.calls.append((name, text))
+        self.routes.append((name, route))
         self.prompts.append(content)
         self.traced_inputs.append(dict(trace_input or {}))
         script = self.scripts.get(name)
