@@ -3,6 +3,8 @@
 The model never decides the date: it only quotes the phrase. Ambiguous numeric dates
 (both parts 12 or less, e.g. 10/01/2027) return both readings so Mira can ask, and
 pricing waits for a confirmed ISO date (decisions: "Require explicit dates").
+Day-first is the default reading when only one is a valid date; a two-digit year is
+read as 20xx. Year-first numeric dates are always year, month, day.
 """
 
 from __future__ import annotations
@@ -39,10 +41,14 @@ _MONTH = (
 )
 _DAY = r"(\d{1,2})(?:st|nd|rd|th)?"
 _YEAR = r"(\d{4})"
-_DAY_MONTH_YEAR = re.compile(rf"\b{_DAY}\s+{_MONTH}\.?(?:,?\s+{_YEAR})?\b", re.IGNORECASE)
-_MONTH_DAY_YEAR = re.compile(rf"\b{_MONTH}\.?\s+{_DAY}(?:,?\s+{_YEAR})?\b", re.IGNORECASE)
-_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
-_NUMERIC = re.compile(r"\b(\d{1,2})[/.](\d{1,2})[/.](\d{4})\b")
+_DAY_MONTH_YEAR = re.compile(rf"\b{_DAY}\s+(?:of\s+)?{_MONTH}\.?(?:,?\s+{_YEAR})?\b", re.IGNORECASE)
+_MONTH_DAY_YEAR = re.compile(
+    rf"\b{_MONTH}\.?\s+(?:the\s+)?{_DAY}(?:,?\s+{_YEAR})?\b", re.IGNORECASE
+)
+# Year first ("2027-01-10", "2027/01/10", "2027.01.10") is always year, month, day.
+_ISO = re.compile(r"\b(\d{4})([-/.])(\d{1,2})\2(\d{1,2})\b")
+# Day or month first, with a four- or two-digit year ("10/01/2027", "10/01/27").
+_NUMERIC = re.compile(r"\b(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})\b")
 
 
 class DateKind(StrEnum):
@@ -92,9 +98,10 @@ def parse_travel_date(text: str, *, today: date) -> DateParse:
     if not text:
         return DateParse(DateKind.NONE)
     if m := _ISO.search(text):
-        return _finish(_safe(int(m.group(1)), int(m.group(2)), int(m.group(3))), today)
+        return _finish(_safe(int(m.group(1)), int(m.group(3)), int(m.group(4))), today)
     if m := _NUMERIC.search(text):
-        first, second, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        first, second = int(m.group(1)), int(m.group(3))
+        year = int(m.group(4)) + (2000 if len(m.group(4)) == 2 else 0)
         day_first = _safe(year, second, first)
         month_first = _safe(year, first, second)
         if day_first and month_first and day_first != month_first:

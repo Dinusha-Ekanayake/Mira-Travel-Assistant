@@ -61,14 +61,28 @@ def cohen_kappa(pairs: list[tuple[str, str]]) -> float | None:
     return None if expected == 1 else (observed - expected) / (1 - expected)
 
 
-def calibrate(labels_path: Path) -> str:
+def calibrate(labels_path: Path, reports: list[Path] | None = None) -> str:
+    """Agreement between human labels and the judge. With ``reports``, only label rows
+    taken from those report files count (matched by file name, as the sheet records it)."""
     rows = [
         json.loads(x) for x in labels_path.read_text(encoding="utf-8").splitlines() if x.strip()
     ]
+    if reports:
+        names = {p.name for p in reports}
+        rows = [r for r in rows if r.get("report") in names]
+        if not rows:
+            return f"No rows in {labels_path} come from {', '.join(sorted(names))}."
     labelled = [r for r in rows if r.get("human_label") in {"pass", "fail"}]
     if not labelled:
         return f"No human labels yet in {labels_path} ({len(rows)} rows to label)."
     usable = [r for r in labelled if r["judge_verdict"] in {"pass", "fail"}]
+    if not usable:
+        # Every labelled row has a judge error: there is nothing to compare (and dividing
+        # by zero pairs below would crash the command).
+        return (
+            f"Labelled rows: {len(labelled)} of {len(rows)} (usable 0): every labelled row "
+            "has a judge error, so agreement cannot be measured."
+        )
     pairs = [(r["human_label"], r["judge_verdict"]) for r in usable]
     agree = sum(a == b for a, b in pairs)
     kappa = cohen_kappa(pairs)

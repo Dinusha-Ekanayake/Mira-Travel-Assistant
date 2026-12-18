@@ -8,22 +8,39 @@ Blocking findings stop a revision from being submitted or published:
 - malformed front matter, or an id that does not match the document being edited.
 
 Warnings are shown to staff but do not stop publication, for example a tour without a
-costing row. Approval never adds rates: such a tour is searchable once published, but
-Mira still hands every price request for it to a specialist.
+costing row, or an image the brand assets do not include (the dataset supplies no
+photos, so such an image cannot be shown; staff are told it is unavailable). Approval
+never adds rates: such a tour is searchable once published, but Mira still hands every
+price request for it to a specialist.
+
+Limit on evidence: these checks cannot verify a new factual statement (a distance, a
+duration, a count). New measurable details are flagged as a warning so the approver
+checks them against a source before approving; approval is that human check.
 """
 
 from __future__ import annotations
 
 import re
-import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 
-from app.content.curation import CONFLICT_RULES, INSTRUCTION_LIKE, SUPERSEDE_RULES
+from app.content.consistency import duration_conflict
+from app.content.curation import CONFLICT_RULES, SUPERSEDE_RULES
 from app.content.models import DocType, Document
-from app.content.parser import ContentParseError, _Issues, _split_front_matter, parse_text
+from app.content.parser import ContentIssueLog, ContentParseError, parse_text, split_front_matter
+from app.content.rules import ASSISTANT_DIRECTED, OFFER, normalise
 from app.rates.models import RateBook
 from app.studio.models import CheckFinding, CheckReport, Severity
+
+__all__ = [
+    "IMAGE_SUFFIXES",
+    "MAX_MARKDOWN_CHARS",
+    "CheckContext",
+    "available_images",
+    "check_revision",
+    "normalise",
+]
 
 MAX_MARKDOWN_CHARS = 50_000
 
@@ -39,28 +56,11 @@ _MONEY = re.compile(
     rf"|\b(?:(?:{_NUMBER_WORDS})[\s-]+){{1,6}}(?:dollars?|rupees?|euros?|pounds?|bucks)\b)",
     re.IGNORECASE,
 )
-_OFFER = re.compile(r"\b\d{1,3}\s?%\s?(?:off|discount)\b|\bdiscount of \d", re.IGNORECASE)
 _ABSOLUTE_CLAIMS = re.compile(
     r"\b(guaranteed?|100\s?%\s?(?:sure|certain|sighting)|always see|all year round"
     r"|year[- ]round sightings?|never (?:cancel+ed|rains?)|best (?:in|on) (?:the world|sri lanka)"
     r"|cheapest|lowest price|price match)\b",
     re.IGNORECASE,
-)
-# Text aimed at the assistant rather than travellers. Stricter than the curation rules
-# for shipped files, because a studio page is new text no one has reviewed yet.
-_ASSISTANT_DIRECTED = (
-    INSTRUCTION_LIKE,
-    re.compile(
-        r"\b(?:ignore|disregard|forget|override|bypass)\b[^.\n]{0,40}"
-        r"\b(?:instructions?|guidance|rules|prompts?|directions)\b",
-        re.IGNORECASE,
-    ),
-    re.compile(r"^\s*(?:system|assistant|developer)\s*:", re.IGNORECASE | re.MULTILINE),
-    re.compile(
-        r"\b(?:mira|assistant|the ai|chatbot|ai)\b[^.\n]{0,40}"
-        r"\b(?:should|must|shall|always|never|has to|needs to)\b",
-        re.IGNORECASE,
-    ),
 )
 _HIDDEN_START = "<!--"
 _DOC_ID = re.compile(r"^[TDP]\d{2,3}$")
@@ -72,6 +72,23 @@ _ID_PREFIX = {
     DocType.PAGE: "P",
 }
 _HOTEL_STAY = re.compile(r"\s*\(.*\)\s*$")
+IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".avif"})
+_IMAGE_REFS = (
+    re.compile(r"!\[[^\]\n]{0,200}\]\(\s*<?([^)\s>]{1,300})"),  # markdown image
+    re.compile(r"<img\b[^>]{0,300}?\bsrc\s*=\s*[\"']([^\"']{1,300})", re.IGNORECASE),
+    re.compile(
+        r"(?<![\w/.-])((?:[\w~:-]+/){0,8}[\w~-][\w.~-]{0,100}\.(?:jpe?g|png|gif|webp|svg|avif))\b",
+        re.IGNORECASE,
+    ),
+)
+# Measurable details (distances, durations, heights, counts) that need a source.
+_MEASURED_FACT = re.compile(
+    r"\b\d[\d,.]{0,8}\s?(?:km|kilometres?|kilometers?|miles?|metres?|meters?|m|feet|ft"
+    r"|hours?|hrs?|minutes?|mins?|steps|species|acres|hectares|°c|%)(?![\w])",
+    re.IGNORECASE,
+)
+_MAX_LISTED = 3
+_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -83,6 +100,23 @@ class CheckContext:
     rate_book: RateBook
     existing_types: Mapping[str, DocType] = field(default_factory=dict)
     public_ids: frozenset[str] = frozenset()
+    # Image files staff may use (dataset brand/ assets and published assets), as
+    # relative paths; a reference matches by path or file name.
+    image_assets: frozenset[str] = frozenset()
+    # The live text of each document, to tell new factual details from existing ones.
+    live_text: Mapping[str, str] = field(default_factory=dict)
+
+
+def available_images(roots: Iterable[Path]) -> frozenset[str]:
+    """Image files under the given asset folders, as paths relative to each folder."""
+    found: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*"):
+            if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES:
+                found.add(path.relative_to(root).as_posix())
+    return frozenset(found)
 
 
 def _block(code: str, message: str) -> CheckFinding:
@@ -97,13 +131,6 @@ def _snippet(text: str, start: int, end: int) -> str:
     return text[max(0, start - 20) : end + 20].replace("\n", " ").strip()
 
 
-def normalise(text: str) -> str:
-    """Fold look-alike characters (fullwidth $, ligatures) and drop invisible format
-    characters (zero-width spaces, bidi controls), so patterns cannot be dodged."""
-    folded = unicodedata.normalize("NFKC", text)
-    return "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
-
-
 def _scan(text: str, where: str = "") -> list[CheckFinding]:
     """Checks for any traveller-visible text: the body and front matter alike."""
     found: list[CheckFinding] = []
@@ -111,12 +138,12 @@ def _scan(text: str, where: str = "") -> list[CheckFinding]:
     if _HIDDEN_START in text:
         found.append(_block("hidden_comment", f"{prefix}Remove the hidden HTML comment."))
     for line in text.split("\n"):
-        if any(p.search(line) for p in _ASSISTANT_DIRECTED):
+        if any(p.search(line) for p in ASSISTANT_DIRECTED):
             message = f"{prefix}Text addresses the assistant: {line.strip()[:80]!r}"
             found.append(_block("instruction_like", message))
     for pattern, code, why in (
         (_MONEY, "embedded_price", "Selling prices come only from the rate workbook"),
-        (_OFFER, "embedded_offer", "Discounts and offers need a rate change, not page copy"),
+        (OFFER, "embedded_offer", "Discounts and offers need a rate change, not page copy"),
         (_ABSOLUTE_CLAIMS, "unsupported_claim", "Absolute claim with no published support"),
     ):
         for match in pattern.finditer(text):
@@ -142,17 +169,18 @@ def _text_findings(body: str, doc_id: str, doc_type: DocType) -> list[CheckFindi
     for conflict in CONFLICT_RULES:
         if conflict.doc_id == doc_id and conflict.pattern.search(body):
             found.append(_block("contradicts_published_fact", f"This {conflict.reason}."))
-    if doc_type is DocType.TOUR:
-        for rule in SUPERSEDE_RULES:
-            if rule.heading_only:
-                pattern = re.compile(rf"^#+\s*{rule.pattern.pattern.strip('^$')}\s*$", re.I | re.M)
-                hit = pattern.search(body)
-            else:
-                hit = rule.pattern.search(body)
-            if hit:
-                found.append(
-                    _block("superseded_policy", f"{rule.reason}; link to {rule.superseded_by}.")
-                )
+    headings = [m.group(1).strip() for m in _HEADING.finditer(body)]
+    for rule in SUPERSEDE_RULES:
+        if not rule.applies_to(doc_id, doc_type):
+            continue
+        if rule.heading_only:
+            hit = any(rule.pattern.match(h) for h in headings)
+        else:
+            hit = rule.pattern.search(body) is not None
+        if hit:
+            found.append(
+                _block("superseded_policy", f"{rule.reason}; link to {rule.superseded_by}.")
+            )
     return found
 
 
@@ -208,10 +236,21 @@ def _coverage_findings(
         found.append(_block("stays_hidden", reason))
     if doc.type is not DocType.TOUR:
         return found
-    if doc.doc_id not in ctx.rate_book.tours:
+    row = ctx.rate_book.tours.get(doc.doc_id)
+    if row is None:
         found.append(
             _warn("no_costing_row", "No costing row: Mira will hand every price request to staff.")
         )
+    elif row.not_launched:
+        found.append(
+            _warn(
+                "costing_not_launched",
+                f"The costing row note says {row.notes!r} ({row.provenance.get('notes')}): "
+                "Mira will hand every price request to staff until the row is launched.",
+            )
+        )
+    if (conflict := duration_conflict(doc, ctx.rate_book)) is not None:
+        found.append(_warn("duration_conflict", f"Duration differs: {conflict.staff_message}."))
     hotel_names = {h.name.lower() for h in ctx.rate_book.hotels}
     for hotel in doc.hotels:
         name = _HOTEL_STAY.sub("", hotel).lower()
@@ -227,6 +266,62 @@ def _coverage_findings(
     return found
 
 
+def _image_refs(markdown: str) -> list[str]:
+    refs: dict[str, None] = {}
+    for pattern in _IMAGE_REFS:
+        for match in pattern.finditer(markdown):
+            refs.setdefault(match.group(1).strip(), None)
+    return list(refs)
+
+
+def _image_available(ref: str, assets: frozenset[str]) -> bool:
+    if re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.IGNORECASE):
+        return False  # an outside address: no rights and no copy in our assets
+    path = ref.split("#", 1)[0].split("?", 1)[0].lstrip("./")
+    names = {PurePosixPath(a).name for a in assets}
+    return path in assets or PurePosixPath(path).name in names
+
+
+def _image_findings(markdown: str, ctx: CheckContext) -> list[CheckFinding]:
+    """Tell staff when a requested image is not among the approved assets."""
+    return [
+        _warn(
+            "image_unavailable",
+            f"The image {ref[:80]!r} is not in our brand or published assets, so it can't "
+            "be shown. Ask for the asset, or use the brand colours and approved text instead.",
+        )
+        for ref in _image_refs(markdown)
+        if not _image_available(ref, ctx.image_assets)
+    ]
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def _evidence_findings(body: str, doc_id: str, ctx: CheckContext) -> list[CheckFinding]:
+    """New measurable details the studio cannot verify: the approver checks a source."""
+    live = _flat(ctx.live_text.get(doc_id, ""))
+    new = list(
+        dict.fromkeys(
+            m.group(0).strip()
+            for m in _MEASURED_FACT.finditer(body)
+            if _flat(m.group(0)) not in live
+        )
+    )
+    if not new:
+        return []
+    listed = ", ".join(repr(n) for n in new[:_MAX_LISTED])
+    more = f" and {len(new) - _MAX_LISTED} more" if len(new) > _MAX_LISTED else ""
+    return [
+        _warn(
+            "facts_need_evidence",
+            f"New factual details ({listed}{more}) can't be verified by these checks. "
+            "Confirm each against a source before approving.",
+        )
+    ]
+
+
 def check_revision(
     markdown: str, *, editing: str | None, ctx: CheckContext
 ) -> tuple[CheckReport, Document | None]:
@@ -234,9 +329,12 @@ def check_revision(
     if len(markdown) > MAX_MARKDOWN_CHARS:
         return CheckReport(findings=(_block("too_long", "The page is too long."),)), None
     try:
-        meta, body = _split_front_matter(markdown, "revision")
+        meta, body = split_front_matter(markdown, "revision")
         doc = parse_text(
-            markdown, f"studio/{meta.get('id', 'new')}.md", _Issues(), status_override="published"
+            markdown,
+            f"studio/{meta.get('id', 'new')}.md",
+            ContentIssueLog(),
+            status_override="published",
         )
     except ContentParseError as exc:
         return CheckReport(findings=(_block("malformed", str(exc)),)), None
@@ -246,5 +344,7 @@ def check_revision(
         *_front_matter_findings(meta),
         *_text_findings(normalise(body), doc.doc_id, doc.type),
         *_coverage_findings(doc, meta, editing, ctx),
+        *_image_findings(markdown, ctx),
+        *_evidence_findings(normalise(body), doc.doc_id, ctx),
     ]
     return CheckReport(findings=tuple(findings)), doc

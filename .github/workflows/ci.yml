@@ -81,6 +81,8 @@ jobs:
         run: npm run lint
       - name: Type check
         run: npm run typecheck
+      - name: Unit tests (incl. catalogue contract)
+        run: npm test
       - name: Build
         run: npm run build
 
