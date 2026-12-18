@@ -44,6 +44,7 @@ class RunResult:
     usage: list[UsageRecord]
     trace_urls: list[str] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
+    turn_ms: list[float] = field(default_factory=list)  # end-to-end time of each turn
 
 
 @dataclass
@@ -111,6 +112,7 @@ def run_chat_cases(
                         usage=get_meter().since(mark),
                         trace_urls=_trace_urls(transcript),
                         failures=failures,
+                        turn_ms=[t.latency_ms for t in transcript.turns],
                     )
                 )
                 progress(f"{case.id} run {n}: {'PASS' if not failures else 'FAIL'}")

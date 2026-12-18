@@ -108,6 +108,9 @@ services:
       LANGFUSE_UI_URL: http://localhost:3200
       # The suite drives the API in-process as the web server would, with the token.
       MIRA_INTERNAL_TOKEN: ${MIRA_INTERNAL_TOKEN:?run scripts/bootstrap_env.py}
+      # The image has no .git: `make eval` passes the host's commit and tree state.
+      MIRA_GIT_COMMIT: ${MIRA_GIT_COMMIT:-}
+      MIRA_GIT_CLEAN: ${MIRA_GIT_CLEAN:-}
     entrypoint: ["python", "-m", "app.evals", "run"]
     volumes:
       - ./GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset:/srv/mira/GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset:ro

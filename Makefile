@@ -37,7 +37,10 @@ e2e: ## Browser journeys (needs the API and web running, and a model key)
 
 eval: ## Run the evaluation suite in Docker (real model calls: needs a key and costs money)
 	mkdir -p reports
-	MIRA_UID=$$(id -u) MIRA_GID=$$(id -g) docker compose run --rm --build eval $(EVAL_ARGS)
+	MIRA_UID=$$(id -u) MIRA_GID=$$(id -g) \
+	MIRA_GIT_COMMIT=$$(git rev-parse --short HEAD 2>/dev/null) \
+	MIRA_GIT_CLEAN=$$(if s=$$(git status --porcelain 2>/dev/null); then test -z "$$s" && echo true || echo false; fi) \
+	docker compose run --rm --build eval $(EVAL_ARGS)
 
 up: ## Start the full stack with Docker Compose, tracing included
 	docker compose up --build
