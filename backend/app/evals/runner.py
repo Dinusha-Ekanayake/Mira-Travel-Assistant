@@ -163,12 +163,30 @@ def run_pytest_cases(cases: list[Case], progress: Any = print) -> list[CaseResul
     return results
 
 
-def _junit_outcomes(path: Path) -> dict[str, bool]:
-    """Map 'tests/x.py::test_name[param]' to passed."""
+def _node_prefix(classname: str, root: Path) -> str:
+    """'tests.unit.test_x.TestThing' -> 'tests/unit/test_x.py::TestThing'.
+
+    The module is the longest dotted prefix that is a file under ``root``; what follows
+    is the (possibly nested) test class. Without the file, a part that starts with an
+    upper-case letter is taken as the first class, as pytest names them.
+    """
+    parts = [p for p in classname.split(".") if p]
+    split = None
+    for i in range(len(parts), 0, -1):
+        if (root / ("/".join(parts[:i]) + ".py")).is_file():
+            split = i
+            break
+    if split is None:
+        split = next((i for i, p in enumerate(parts) if p[:1].isupper()), len(parts))
+    module = "/".join(parts[:split]) + ".py"
+    return "::".join([module, *parts[split:]])
+
+
+def _junit_outcomes(path: Path, root: Path = BACKEND_ROOT) -> dict[str, bool]:
+    """Map 'tests/x.py::test_name[param]' (or 'tests/x.py::Class::test_name') to passed."""
     outcome: dict[str, bool] = {}
     for tc in ET.parse(path).getroot().iter("testcase"):  # noqa: S314 - our own pytest output
-        module = (tc.get("classname") or "").replace(".", "/") + ".py"
-        node = f"{module}::{tc.get('name')}"
+        node = f"{_node_prefix(tc.get('classname') or '', root)}::{tc.get('name')}"
         failed = any(child.tag in {"failure", "error"} for child in tc)
         skipped = any(child.tag == "skipped" for child in tc)
         outcome[node] = not failed and not skipped
