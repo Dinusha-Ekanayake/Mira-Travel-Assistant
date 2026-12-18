@@ -28,7 +28,7 @@ from app.content.models import ContentIssue, DocType, Document
 from app.content.parser import ContentIssueLog, ContentParseError, parse_text
 from app.rates.models import RateBook
 from app.security.staff import StaffUser
-from app.studio.checks import CheckContext, check_revision
+from app.studio.checks import CheckContext, available_images, check_revision
 from app.studio.models import AuditEvent, CheckReport, Revision, RevisionStatus
 from app.studio.repo import LiveRevisionChangedError, StaleRevisionError, StudioRepo
 
@@ -118,6 +118,8 @@ class StudioService:
             d.doc_id: (content_root / d.source_path).read_text(encoding="utf-8") for d in base_docs
         }
         self._publish_lock = asyncio.Lock()
+        # The dataset's brand/ folder holds the approved assets (it supplies no photos).
+        self._image_assets = available_images([content_root.parent / "brand"])
         self._live_signature: frozenset[str] = frozenset()
 
     # Reading -------------------------------------------------------------------------
@@ -377,6 +379,8 @@ class StudioService:
             rate_book=self._rate_book,
             existing_types={d.doc_id: d.type for d in docs},
             public_ids=frozenset(d.doc_id for d in docs if d.is_public),
+            image_assets=self._image_assets,
+            live_text={d.doc_id: "\n".join(s.text for s in d.sections) for d in docs},
         )
 
     async def _live_revision_id(self, doc_id: str) -> str | None:
