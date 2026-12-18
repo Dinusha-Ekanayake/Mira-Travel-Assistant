@@ -37,7 +37,7 @@ class EventAction(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: Literal[
-        "select_tour", "submit_party", "request_quote", "book_quote", "retry", "send_enquiry"
+        "select_tour", "submit_party", "book_quote", "retry", "send_enquiry"
     ]
     context: dict[str, str | int | bool] = Field(default_factory=dict, max_length=10)
 
