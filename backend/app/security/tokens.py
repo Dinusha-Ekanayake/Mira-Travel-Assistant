@@ -34,16 +34,27 @@ def verify(token: str | None, secret: str) -> dict[str, Any] | None:
     if not token or token.count(".") != 1 or len(token) > 4096:
         return None
     raw, mac = token.split(".")
-    expected = hmac.new(secret.encode("utf-8"), raw.encode("ascii"), hashlib.sha256).digest()
     try:
+        # A cookie may hold any Latin-1 text: non-ASCII is a malformed token, not a 500.
+        expected = hmac.new(secret.encode("utf-8"), raw.encode("ascii"), hashlib.sha256).digest()
         if not hmac.compare_digest(expected, _unb64(mac)):
             return None
         payload = json.loads(_unb64(raw))
-    except (ValueError, json.JSONDecodeError):
+        expires = int(payload.get("exp", 0)) if isinstance(payload, dict) else 0
+    except (ValueError, TypeError, AttributeError):  # UnicodeError and JSON errors included
         return None
-    if not isinstance(payload, dict) or int(payload.get("exp", 0)) < int(time.time()):
+    if not isinstance(payload, dict) or expires < int(time.time()):
         return None
     return payload
+
+
+def derive_key(secret: str, purpose: str) -> str:
+    """A separate key per purpose from one configured secret (HMAC-SHA256, hex).
+
+    A token signed for one purpose (say, a staff session) can then never verify as
+    another, even though both come from ``MIRA_SESSION_SECRET``.
+    """
+    return hmac.new(secret.encode("utf-8"), purpose.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def new_visitor_id() -> str:

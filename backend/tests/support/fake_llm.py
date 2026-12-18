@@ -43,6 +43,10 @@ class FakeLLM:
 
     scripts: dict[str, Script] = field(default_factory=dict)
     calls: list[tuple[str, str]] = field(default_factory=list)
+    routes: list[tuple[str, str]] = field(default_factory=list)  # (call name, route asked for)
+    prompts: list[str] = field(default_factory=list)  # the full user content of each call
+    traced: list[dict[str, Any]] = field(default_factory=list)  # what the span would record
+    traced_inputs: list[dict[str, Any]] = field(default_factory=list)
     configured: bool = True
 
     def model_for(self, route: str) -> str:
@@ -58,14 +62,21 @@ class FakeLLM:
         output_model: type[T],
         max_tokens: int = 2_000,
         trace_input: dict[str, Any] | None = None,
+        trace_output: Callable[[T], dict[str, Any]] | None = None,
     ) -> T | LLMFailure:
         content = str(messages[-1]["content"])
         text = content.split("<traveller>", 1)[-1].split("</traveller>", 1)[0]
         self.calls.append((name, text))
+        self.routes.append((name, route))
+        self.prompts.append(content)
+        self.traced_inputs.append(dict(trace_input or {}))
         script = self.scripts.get(name)
         if script is None:
             return LLMFailure("not_configured", f"no script for {name}")
         result = script(text)
         if isinstance(result, LLMFailure):
             return result
-        return output_model.model_validate(result.model_dump())
+        parsed = output_model.model_validate(result.model_dump())
+        if trace_output is not None:
+            self.traced.append(trace_output(parsed))
+        return parsed

@@ -40,7 +40,15 @@ SUMMARY_CHARS = 280
 MAX_WRITES = 30
 WINDOW_SECONDS = 600.0
 LIMITED = "Too many quotes or enquiries from this client. Try again in a few minutes."
+NO_CONTACT = (
+    "The note must not contain email addresses or phone numbers. A specialist follows up "
+    "through the enquiry reference; contact details are taken only on the website."
+)
 _KEY = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
+_EMAIL = re.compile(r"[^\s@<>()]+@[^\s@<>()]+\.[A-Za-z]{2,}")
+# Dates are not phone numbers: drop them before looking for long runs of digits.
+_DATE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[/.]\d{1,2}[/.]\d{2,4}\b")
+_DIGIT_RUN = re.compile(r"\+?\d[\d\s().-]{5,}\d")
 
 
 class ToolInputError(ValueError):
@@ -267,8 +275,12 @@ class MiraTools:
             raise ToolInputError("idempotency_key must be 8 to 80 letters, digits, - or _")
         if (quote_id is None) == (trip is None):
             raise ToolInputError("Give either quote_id or the trip details, not both.")
+        if note is not None:
+            note = note.strip() or None
         if note is not None and len(note) > 500:
             raise ToolInputError("note must be at most 500 characters")
+        if note is not None and has_contact_details(note):
+            raise ToolInputError(NO_CONTACT)
         request_hash = _hash(quote_id, trip, note)
         reservation = await self._idempotency.reserve(principal, idempotency_key, request_hash)
         if not reservation.is_new and reservation.result is not None:
@@ -308,7 +320,7 @@ class MiraTools:
                 travellers=travellers_label(request.party),
             )
         if note:
-            summary["note"] = note.strip()
+            summary["note"] = note
         tracing = get_tracing()
         with (
             tracing.turn(f"mcp:{principal}", channel="mcp", name="mcp-create_enquiry"),
@@ -334,6 +346,17 @@ class MiraTools:
         if doc is None or doc.type is not DocType.TOUR:
             # Drafts (T15) and expired offers (T14) look exactly like unknown tours.
             raise ToolInputError(f"{tour_id} is not a published tour. Use search_tours.")
+
+
+def has_contact_details(text: str) -> bool:
+    """True if ``text`` looks like it holds an email address or a phone number (seven or
+    more digits in one run, dates excepted). MCP takes no contact details (decisions.md)."""
+    if _EMAIL.search(text):
+        return True
+    without_dates = _DATE.sub(" ", text)
+    return any(
+        sum(ch.isdigit() for ch in m.group()) >= 7 for m in _DIGIT_RUN.finditer(without_dates)
+    )
 
 
 def _owner(principal: str) -> str:

@@ -1,7 +1,7 @@
 "use client";
 
 import { FilePlus, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { StaffApiError, type Finding, type StaffMe } from "../api";
 import {
@@ -33,6 +33,12 @@ export function ContentStudio({ me, onSignedOut }: Props) {
   const [error, setError] = useState("");
   const [findings, setFindings] = useState<Finding[]>([]);
   const [isBusy, setIsBusy] = useState(false);
+  // The view on screen, kept in a ref so a load can tell whether its answer still
+  // applies, and a ticket per load so only the latest answer for that view is used.
+  // Without both, a slow answer for page A could land after page B is opened and the
+  // approve or rollback buttons would then act on A.
+  const viewRef = useRef<View>(view);
+  const loadTicket = useRef(0);
 
   const fail = useCallback((err: unknown) => {
     if (err instanceof StaffApiError && err.status === 401) return onSignedOut();
@@ -41,14 +47,22 @@ export function ContentStudio({ me, onSignedOut }: Props) {
   }, [onSignedOut]);
 
   const load = useCallback(async () => {
+    const ticket = ++loadTicket.current;
+    const current = () => ticket === loadTicket.current && viewRef.current === view;
     try {
-      const [docs, revisions] = await Promise.all([studioApi.documents(), studioApi.revisions()]);
+      const [docs, revisions, doc, rev] = await Promise.all([
+        studioApi.documents(),
+        studioApi.revisions(),
+        view.kind === "document" ? studioApi.document(view.docId) : null,
+        view.kind === "revision" ? studioApi.revision(view.revisionId) : null,
+      ]);
+      if (!current()) return;
       setDocuments(docs);
       setQueue(revisions.filter((r) => r.status === "in_review" || (r.status === "draft" && r.created_by === me.username)));
-      if (view.kind === "document") setDocument(await studioApi.document(view.docId));
-      if (view.kind === "revision") setRevision(await studioApi.revision(view.revisionId));
+      if (doc) setDocument(doc);
+      if (rev) setRevision(rev);
     } catch (err) {
-      fail(err);
+      if (current()) fail(err);
     }
   }, [view, me.username, fail]);
 
@@ -75,6 +89,8 @@ export function ContentStudio({ me, onSignedOut }: Props) {
   }, [load, fail]);
 
   function open(next: View) {
+    viewRef.current = next;
+    loadTicket.current++; // anything still loading belongs to the previous view
     setError("");
     setFindings([]);
     setDocument(null);
@@ -136,11 +152,11 @@ export function ContentStudio({ me, onSignedOut }: Props) {
         <section aria-label="Studio detail" className="min-w-0">
           {view.kind === "none" ? <p className="text-sm text-muted">Choose a page, or start a new one.</p> : null}
           {view.kind === "new" ? <NewPage run={run} isBusy={isBusy} onCreated={(id) => open({ kind: "revision", revisionId: id })} /> : null}
-          {view.kind === "document" && document ? (
+          {view.kind === "document" && document?.doc_id === view.docId ? (
             <DocumentView key={document.doc_id + document.history.length} document={document} me={me} run={run}
               isBusy={isBusy} onOpenRevision={(id) => open({ kind: "revision", revisionId: id })} />
           ) : null}
-          {view.kind === "revision" && revision ? (
+          {view.kind === "revision" && revision?.revision_id === view.revisionId ? (
             <RevisionView key={revision.revision_id + revision.status + revision.markdown.length}
               revision={revision} me={me} run={run} isBusy={isBusy} />
           ) : null}

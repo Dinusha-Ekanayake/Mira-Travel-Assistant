@@ -220,3 +220,50 @@ def test_the_real_stdio_server_starts_and_quotes() -> None:
     names, quote = run(session())
     assert names == {"search_tours", "get_quote", "create_enquiry"}
     assert _ok(quote)["price_usd"] == 315
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Please email me at traveller@example.org",
+        "Call +94 77 123 4567 after 6pm",
+        "my number is (020) 7946-0000",
+        "whatsapp 0771234567",
+    ],
+)
+def test_enquiry_notes_with_contact_details_are_refused(
+    tools: MiraTools, store: InMemoryQuoteStore, note: str
+) -> None:
+    # Decision: no contact details through MCP (no consent or retention controls there).
+    args = {
+        "confirm": True,
+        "idempotency_key": "contact-" + uuid.uuid4().hex,
+        "tour_id": "T08",
+        "start_date": "2027-03-01",
+        "adults": 2,
+        "note": note,
+    }
+    result = run(_call(tools, "create_enquiry", args))
+    assert result.is_error
+    assert "email addresses or phone numbers" in result.content[0].text
+    assert not [e for e in store.enquiries.values() if e.reason == "mcp_enquiry"]
+
+
+@pytest.mark.parametrize(
+    "note",
+    ["Arriving 2027-03-01, leaving 10/03/2027", "Two rooms, 3 nights, budget 2500 USD", "   "],
+)
+def test_enquiry_notes_with_dates_and_numbers_are_accepted(
+    tools: MiraTools, store: InMemoryQuoteStore, note: str
+) -> None:
+    args = {
+        "confirm": True,
+        "idempotency_key": "plain-" + uuid.uuid4().hex,
+        "tour_id": "T08",
+        "start_date": "2027-03-01",
+        "adults": 2,
+        "note": note,
+    }
+    result = _ok(run(_call(tools, "create_enquiry", args)))
+    summary = store.enquiries[result["enquiry_reference"]].summary
+    assert summary.get("note") == (note.strip() or None)

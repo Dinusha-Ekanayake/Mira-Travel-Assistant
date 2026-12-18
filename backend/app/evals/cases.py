@@ -12,7 +12,9 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from app.pricing.overrides import PricingOverrides
 
 Requirement = Literal["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "CHECKOUT", "GUARD", "BONUS"]
 Bucket = Literal["seed", "core", "extended", "checkout", "bonus"]
@@ -100,6 +102,11 @@ class Case(BaseModel):
     playwright: list[str] = Field(default_factory=list)  # "e2e/<file>.spec.ts::<title>"
     status: Literal["active", "planned"] = "active"
     note: str | None = None
+    # Extra labels for ``--tags`` (a case's category always counts as one of its tags).
+    tags: list[str] = Field(default_factory=list)
+    # A demo-only case: it runs only when these exact pricing overrides are active
+    # (``--pricing-overrides``) and is skipped in baseline runs.
+    pricing_overrides: dict[str, str | int] | None = None
 
     @model_validator(mode="after")
     def _shape(self) -> Case:
@@ -109,7 +116,24 @@ class Case(BaseModel):
             raise ValueError(f"{self.id}: an active pytest case needs test node ids")
         if self.mode == "playwright" and not self.playwright and self.status == "active":
             raise ValueError(f"{self.id}: an active playwright case needs test titles")
+        if self.pricing_overrides is not None:
+            if self.mode != "chat":
+                raise ValueError(f"{self.id}: only a chat case can need pricing overrides")
+            try:
+                PricingOverrides.model_validate(self.pricing_overrides)
+            except ValidationError as exc:
+                raise ValueError(f"{self.id}: invalid pricing_overrides: {exc}") from exc
         return self
+
+    @property
+    def all_tags(self) -> set[str]:
+        return {t.lower() for t in self.tags} | {self.category.lower()}
+
+    @property
+    def needs_overrides(self) -> PricingOverrides | None:
+        if self.pricing_overrides is None:
+            return None
+        return PricingOverrides.model_validate(self.pricing_overrides)
 
     @property
     def judged(self) -> bool:

@@ -14,6 +14,8 @@ from fractions import Fraction
 from typing import Any
 
 from app.pricing.models import (
+    MAX_EXTRA_BEDS_PER_ROOM,
+    PUBLIC_BOOKING_CAP,
     SPECIALIST_MESSAGE,
     TRAVELLER_MESSAGES,
     LineItem,
@@ -25,7 +27,8 @@ from app.pricing.models import (
 )
 from app.rates.models import Currency, HotelRate, RateBook, RateSettings, TourRate, TourType
 
-PUBLIC_BOOKING_CAP = 20  # Policy P01: private tours are for 1 to 20 travellers.
+__all__ = ["PUBLIC_BOOKING_CAP", "price_tour"]
+
 _CENT = Decimal("0.01")
 _NO_STAFF_FLAG = {NoPriceReason.START_DATE_NOT_IN_FUTURE, NoPriceReason.NO_ADULT_TRAVELLER}
 
@@ -88,6 +91,11 @@ def _check_request(book: RateBook, req: QuoteRequest, today: date, s: RateSettin
     tour = book.tours.get(req.tour_id)
     if tour is None:
         raise _Refused(NoPriceReason.TOUR_NOT_RATED, f"{req.tour_id} has no row on the Tours tab")
+    if tour.not_launched:
+        raise _Refused(
+            NoPriceReason.TOUR_NOT_LAUNCHED,
+            f"{tour.tour_id} costing note says {tour.notes!r} ({tour.provenance.get('notes')})",
+        )
     party = req.party
     if party.adults == 0:
         raise _Refused(NoPriceReason.NO_ADULT_TRAVELLER, "no adult in the party")
@@ -165,6 +173,14 @@ def _add_hotel_lines(book: RateBook, req: QuoteRequest, tour: TourRate, costs: _
         "single": party.rated_adults % 2,
         "extra_bed": party.rated_children,
     }
+    rooms = needed["double"] + needed["single"]
+    if tour.hotel_ids and needed["extra_bed"] > rooms * MAX_EXTRA_BEDS_PER_ROOM:
+        raise _Refused(
+            NoPriceReason.ROOMING_UNSUPPORTED,
+            f"{needed['extra_bed']} children aged 2-11 need extra beds but {rooms} room(s) "
+            f"take at most {rooms * MAX_EXTRA_BEDS_PER_ROOM} (limit "
+            f"{MAX_EXTRA_BEDS_PER_ROOM} per room)",
+        )
     used: dict[tuple[int, str], int] = {}
     rows: dict[int, HotelRate] = {}
     for night, hotel_id in _nights(req.start_date, tour.hotel_ids):
@@ -252,6 +268,12 @@ def _build_quote(book: RateBook, req: QuoteRequest, today: date, s: RateSettings
     is_day = tour.type is TourType.DAY_TOUR
     margin = s.day_tour_margin if is_day else s.multi_day_tour_margin
     price = _ceil_to(cost_usd / (1 - Fraction(margin)), Fraction(s.rounding_step_usd))
+    if price <= 0:
+        # Checked before the gross-profit division below, which would fail on zero.
+        raise _Refused(
+            NoPriceReason.TOUR_DATA_INCONSISTENT,
+            f"computed a non-positive price {_to_decimal(price)} for {req}",
+        )
 
     days_ahead = (req.start_date - today).days
     pay_in_full = is_day or days_ahead <= s.full_payment_window_days
@@ -300,14 +322,6 @@ def price_tour(
             staff_flag=refused.reason not in _NO_STAFF_FLAG,
             staff_detail=refused.detail,
             traveller_message=TRAVELLER_MESSAGES.get(refused.reason, SPECIALIST_MESSAGE),
-            request=request,
-        )
-    if quote.price_usd <= 0:
-        return NoPrice(
-            reason=NoPriceReason.TOUR_DATA_INCONSISTENT,
-            staff_flag=True,
-            staff_detail=f"computed a non-positive price {quote.price_usd} for {request}",
-            traveller_message=SPECIALIST_MESSAGE,
             request=request,
         )
     return quote
