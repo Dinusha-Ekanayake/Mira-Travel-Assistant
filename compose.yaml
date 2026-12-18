@@ -115,6 +115,8 @@ services:
     volumes:
       - ./GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset:/srv/mira/GenAI-Intern-Take-Home-Assignment/ceylon-compass-dataset:ro
       - ./evals:/srv/mira/evals:ro
+      # Demo pricing overrides (--pricing-overrides config/...), read-only.
+      - ./config:/srv/mira/config:ro
       - ./reports:/srv/mira/reports
 
 volumes:

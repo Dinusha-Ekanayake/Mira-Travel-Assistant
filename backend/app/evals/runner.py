@@ -61,12 +61,36 @@ class CaseResult:
         return len({r.passed for r in self.runs}) <= 1
 
 
-def eval_settings(*, tracing: bool) -> Settings:
-    """Real model access from .env, a fixed booking date and a disposable in-memory store."""
-    base = Settings()
-    return base.model_copy(
-        update={"today": BOOKING_DATE, "database_url": None, "tracing_enabled": tracing}
-    )
+MODEL_ROUTES = ("default", "fast", "strong")
+
+
+def eval_settings(
+    *,
+    tracing: bool,
+    models: dict[str, str] | None = None,
+    pricing_overrides: Path | None = None,
+    base: Settings | None = None,
+) -> Settings:
+    """Real model access from .env, a fixed booking date and a disposable in-memory store.
+
+    ``models`` maps a route (default, fast, strong) to a model id for this run only, for
+    the routing comparison. ``pricing_overrides`` switches the run to the isolated demo
+    environment with that override file; it is the operator's explicit opt-in.
+    """
+    base = base if base is not None else Settings()
+    update: dict[str, Any] = {
+        "today": BOOKING_DATE,
+        "database_url": None,
+        "tracing_enabled": tracing,
+    }
+    for route, model in (models or {}).items():
+        if route not in MODEL_ROUTES:
+            raise ValueError(f"unknown model route {route!r}")
+        update[f"model_{route}"] = model
+    if pricing_overrides is not None:
+        update["env"] = "demo"
+        update["pricing_overrides"] = pricing_overrides
+    return base.model_copy(update=update)
 
 
 def _trace_urls(t: Transcript) -> list[str]:
@@ -76,10 +100,18 @@ def _trace_urls(t: Transcript) -> list[str]:
 
 
 def run_chat_cases(
-    cases: list[Case], *, runs: int, settings: Settings, use_judge: bool, progress: Any = print
+    cases: list[Case],
+    *,
+    runs: int,
+    settings: Settings,
+    use_judge: bool,
+    progress: Any = print,
+    llm: Any | None = None,
 ) -> list[CaseResult]:
+    """Play each case ``runs`` times through the real app. ``llm`` replaces the model
+    client (tests pass a scripted fake); unset, the app calls the configured models."""
     store = InMemoryQuoteStore()
-    app = create_app(settings, store=store, visitors=InMemoryVisitorStore())
+    app = create_app(settings, llm=llm, store=store, visitors=InMemoryVisitorStore())
     catalogue = load_catalogue(settings.content_root)
     allowed = published_amounts([s.text for d in catalogue.public_documents() for s in d.sections])
     judge = Judge(LLMClient(settings), REPO_ROOT / "evals" / "rubric.md") if use_judge else None

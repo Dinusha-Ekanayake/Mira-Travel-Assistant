@@ -61,10 +61,17 @@ def cohen_kappa(pairs: list[tuple[str, str]]) -> float | None:
     return None if expected == 1 else (observed - expected) / (1 - expected)
 
 
-def calibrate(labels_path: Path) -> str:
+def calibrate(labels_path: Path, reports: list[Path] | None = None) -> str:
+    """Agreement between human labels and the judge. With ``reports``, only label rows
+    taken from those report files count (matched by file name, as the sheet records it)."""
     rows = [
         json.loads(x) for x in labels_path.read_text(encoding="utf-8").splitlines() if x.strip()
     ]
+    if reports:
+        names = {p.name for p in reports}
+        rows = [r for r in rows if r.get("report") in names]
+        if not rows:
+            return f"No rows in {labels_path} come from {', '.join(sorted(names))}."
     labelled = [r for r in rows if r.get("human_label") in {"pass", "fail"}]
     if not labelled:
         return f"No human labels yet in {labels_path} ({len(rows)} rows to label)."
