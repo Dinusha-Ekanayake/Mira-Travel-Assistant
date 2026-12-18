@@ -502,3 +502,29 @@ AI-tools section.
   - Playwright: studio, consent, resilience and accessibility suites pass. One
     resilience run failed right after a dev-server restart and then passed 12 out of 12
     on repeat. I'm recording it as a cold-start flake.
+
+## 2026-12-18: Documentation pass
+
+- **Goal:** make every README and document complete and accurate against the current
+  code, so a new reader can run, operate, extend and troubleshoot Mira from the docs alone.
+- **Added:**
+  - `docs/api.md`: every HTTP route with its authentication, limits and errors, the AG-UI
+    event stream, the web server routes and the three MCP tools.
+  - `docs/user-guide.md`: the traveller chat and the staff console, including every
+    content studio check and what it means.
+  - `docs/troubleshooting.md`: symptoms, causes and fixes taken from the real error
+    messages, log lines and exit codes.
+  - `docs/operations.md`: health checks, logs worth alerting on, backups, secret
+    rotation, schema upgrades and running more than one API process.
+  - `CONTRIBUTING.md`, `backend/README.md` and `web/README.md`.
+- **Corrected:**
+  - `make check` was described as everything CI runs. It skips the web unit tests and
+    the Docker builds, so the README and testing guide now say so.
+  - The testing guide still said 92 evaluation cases; the suite has 96.
+  - The PostgreSQL test command pointed at the app database. It now uses a separate
+    `mira_test` database, because the tests write rows.
+  - The README CI table now lists the web unit tests and brand tokens, and its
+    Documentation table links every document.
+- **Verified:** each command, setting, default, route and count was checked against the
+  code. `ruff check` and the unit tests pass, and a link check over every Markdown file
+  outside the dataset found no broken relative links or anchors.

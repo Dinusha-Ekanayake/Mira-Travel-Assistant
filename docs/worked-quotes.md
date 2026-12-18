@@ -74,3 +74,18 @@ extra bed every night. Four travellers → van.
 - Cost in USD: 667,000 ÷ 300 = **2,223.33**
 - Price: 2,223.33 ÷ 0.75 = 2,964.44 → **USD 2,965**; deposit 741.25 → **USD 742**
 - The emailed quote Q-1043 (USD 2,680) leaves out the LKR 64,000 of extra beds.
+
+## Where these numbers are checked
+
+| Values | Test |
+|---|---|
+| The three quotes above (price, deposit and cost in LKR) | `backend/tests/unit/test_pricing_golden.py::test_golden_quotes` |
+| The change examples (day margin 25%, rounding step 10, FX 320, multi-day margin 30%, deposit 30%) | `backend/tests/unit/test_pricing_overrides.py` |
+| S02 under the example override file (USD 295) | `backend/tests/unit/test_eval_cases_file.py` and the `DEMO-DAY-MARGIN-25` evaluation case |
+
+To check a new setting change, work out the expected value by hand as above, then add a
+row with the override and that value to the parametrised test in
+`test_pricing_overrides.py`. To run the S02 conversation through the agent under the
+example override file,
+[`config/pricing_overrides.example.yaml`](../config/pricing_overrides.example.yaml), see
+[testing.md](testing.md#live-pricing-rule-demo).
