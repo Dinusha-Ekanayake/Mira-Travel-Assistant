@@ -1,0 +1,277 @@
+{
+  "components": {
+    "BookingForm": {
+      "fields": {
+        "payNowUsd": {
+          "required": true,
+          "type": "integer"
+        },
+        "paymentTerms": {
+          "required": true,
+          "type": "string",
+          "enum": [
+            "deposit",
+            "full"
+          ]
+        },
+        "quoteId": {
+          "required": true,
+          "type": "string"
+        },
+        "tourName": {
+          "required": true,
+          "type": "string"
+        }
+      }
+    },
+    "HandoffNotice": {
+      "fields": {
+        "action": {
+          "required": false,
+          "type": "action"
+        },
+        "actionLabel": {
+          "required": false,
+          "type": "string"
+        },
+        "body": {
+          "required": true,
+          "type": "string"
+        },
+        "reference": {
+          "required": false,
+          "type": "string"
+        },
+        "title": {
+          "required": true,
+          "type": "string"
+        }
+      }
+    },
+    "ItineraryDay": {
+      "fields": {
+        "accommodation": {
+          "required": false,
+          "type": "string"
+        },
+        "day": {
+          "required": true,
+          "type": "integer"
+        },
+        "meals": {
+          "required": false,
+          "type": "string"
+        },
+        "sourceId": {
+          "required": true,
+          "type": "string"
+        },
+        "summary": {
+          "required": false,
+          "type": "string"
+        },
+        "title": {
+          "required": true,
+          "type": "string"
+        },
+        "tourId": {
+          "required": true,
+          "type": "string"
+        },
+        "tourName": {
+          "required": true,
+          "type": "string"
+        }
+      }
+    },
+    "PriceBreakdown": {
+      "fields": {
+        "action": {
+          "required": false,
+          "type": "action"
+        },
+        "balanceDueDate": {
+          "required": false,
+          "type": "string"
+        },
+        "balanceUsd": {
+          "required": true,
+          "type": "integer"
+        },
+        "depositUsd": {
+          "required": true,
+          "type": "integer"
+        },
+        "endDate": {
+          "required": true,
+          "type": "string"
+        },
+        "paymentTerms": {
+          "required": true,
+          "type": "string",
+          "enum": [
+            "deposit",
+            "full"
+          ]
+        },
+        "priceUsd": {
+          "required": true,
+          "type": "integer"
+        },
+        "quoteId": {
+          "required": true,
+          "type": "string"
+        },
+        "startDate": {
+          "required": true,
+          "type": "string"
+        },
+        "tourId": {
+          "required": true,
+          "type": "string"
+        },
+        "tourName": {
+          "required": true,
+          "type": "string"
+        },
+        "travellers": {
+          "required": true,
+          "type": "string"
+        },
+        "yearInferred": {
+          "required": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "SourceCitation": {
+      "fields": {
+        "sources": {
+          "required": true,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": {
+              "section": {
+                "required": true,
+                "type": "string"
+              },
+              "sourceId": {
+                "required": true,
+                "type": "string"
+              },
+              "title": {
+                "required": true,
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "StatusMessage": {
+      "fields": {
+        "action": {
+          "required": false,
+          "type": "action"
+        },
+        "actionLabel": {
+          "required": false,
+          "type": "string"
+        },
+        "body": {
+          "required": true,
+          "type": "string"
+        },
+        "title": {
+          "required": true,
+          "type": "string"
+        },
+        "tone": {
+          "required": true,
+          "type": "string",
+          "enum": [
+            "error",
+            "info",
+            "success",
+            "warning"
+          ]
+        }
+      }
+    },
+    "TourCard": {
+      "fields": {
+        "accent": {
+          "required": true,
+          "type": "string",
+          "enum": [
+            "coral",
+            "leaf",
+            "sky",
+            "sun",
+            "teal"
+          ]
+        },
+        "action": {
+          "required": false,
+          "type": "action"
+        },
+        "category": {
+          "required": false,
+          "type": "string"
+        },
+        "duration": {
+          "required": true,
+          "type": "string"
+        },
+        "sourceId": {
+          "required": true,
+          "type": "string"
+        },
+        "summary": {
+          "required": true,
+          "type": "string"
+        },
+        "title": {
+          "required": true,
+          "type": "string"
+        },
+        "tourId": {
+          "required": true,
+          "type": "string"
+        }
+      }
+    },
+    "TravellerPicker": {
+      "fields": {
+        "adults": {
+          "required": true,
+          "type": "integer"
+        },
+        "askDate": {
+          "required": true,
+          "type": "boolean"
+        },
+        "childAges": {
+          "required": true,
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "startDate": {
+          "required": false,
+          "type": "string"
+        },
+        "submitLabel": {
+          "required": true,
+          "type": "string"
+        },
+        "title": {
+          "required": true,
+          "type": "string"
+        }
+      }
+    }
+  }
+}
