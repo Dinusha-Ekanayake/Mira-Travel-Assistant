@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from langchain_core.runnables import RunnableConfig
+from langgraph.errors import GraphBubbleUp
 
 from app.agent.nodes.common import get_trip, show
 from app.agent.state import MiraState
@@ -152,6 +153,8 @@ def guarded(name: str, node: Any) -> Any:
         token = _JOURNAL.set(journal)
         try:
             result = await node(state, config)
+        except GraphBubbleUp:
+            raise  # LangGraph control flow (interrupts), not a failure
         except Exception as exc:
             return await _recover(name, exc, journal, state, config)
         finally:
