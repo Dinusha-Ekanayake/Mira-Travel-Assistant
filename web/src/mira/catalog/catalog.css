@@ -196,3 +196,10 @@
 .mira-booking .mira-primary { display: inline-flex; align-items: center; justify-content: center; gap: var(--cc-space-2); }
 
 .mira-title-row svg { flex-shrink: 0; }
+
+/* --- Itinerary days -------------------------------------------------------------- */
+.mira-facts { margin: 0; display: flex; flex-direction: column; gap: var(--cc-space-1); font-size: var(--cc-text-sm); }
+.mira-facts > div { display: flex; flex-wrap: wrap; gap: var(--cc-space-1) var(--cc-space-2); }
+.mira-facts dt { display: inline-flex; align-items: center; gap: var(--cc-space-1); color: var(--cc-muted); font-weight: var(--cc-weight-semibold); }
+.mira-facts dt svg { flex-shrink: 0; color: var(--accent); }
+.mira-facts dd { margin: 0; }

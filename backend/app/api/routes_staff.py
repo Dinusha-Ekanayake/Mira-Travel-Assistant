@@ -6,15 +6,19 @@ state-changing routes also need the CSRF header.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.booking.store import STATUSES, EnquiryStatus, QuoteStore, SavedEnquiry
 from app.config import Settings
 from app.observability.tracing import get_tracing
+from app.security.context import client_ip
+from app.security.ratelimit import retry_after_header
+from app.security.sessions import StaffSessionStore
 from app.security.staff import (
     CSRF_HEADER,
     SESSION_COOKIE,
@@ -38,14 +42,27 @@ def _store(request: Request) -> QuoteStore:
     return store
 
 
-def current_staff(request: Request) -> StaffUser:
-    settings = _settings(request)
-    payload = verify(
-        request.cookies.get(SESSION_COOKIE), settings.session_secret.get_secret_value()
-    )
+def _sessions(request: Request) -> StaffSessionStore:
+    sessions: StaffSessionStore = request.app.state.staff_sessions
+    return sessions
+
+
+async def current_staff(request: Request) -> StaffUser:
+    """The signed-in staff member. The cookie must be validly signed AND name a live
+    server-side session for the same user, role and password."""
+    payload = verify(request.cookies.get(SESSION_COOKIE), _settings(request).staff_session_key)
     directory: StaffDirectory = request.app.state.staff
     user = directory.get(str(payload.get("sub"))) if payload else None
+    sid = payload.get("sid") if payload else None
     if user is None or payload is None or payload.get("role") != user.role:
+        raise HTTPException(status_code=401, detail="sign in required")
+    session = await _sessions(request).get(sid) if isinstance(sid, str) else None
+    if (
+        session is None
+        or session.username != user.username
+        or session.role != user.role
+        or session.credential_tag != user.credential_tag
+    ):
         raise HTTPException(status_code=401, detail="sign in required")
     return user
 
@@ -74,17 +91,31 @@ class StaffMe(BaseModel):
 @router.post("/login", response_model=StaffMe, dependencies=[Depends(require_csrf)])
 async def login(body: LoginBody, request: Request, response: Response) -> StaffMe:
     limiter: LoginRateLimiter = request.app.state.login_limiter
-    client = request.headers.get("x-forwarded-for", request.client.host if request.client else "?")
-    if not limiter.allow(client.split(",")[0].strip()):
-        raise HTTPException(status_code=429, detail="too many attempts; try again in a minute")
+    ip = client_ip()  # only from the trusted web server, never X-Forwarded-For
+    wait = limiter.retry_after(body.username, ip)
+    if wait > 0:
+        raise HTTPException(
+            status_code=429,
+            detail="too many attempts; try again later",
+            headers={"Retry-After": retry_after_header(wait)},
+        )
     directory: StaffDirectory = request.app.state.staff
     user = directory.authenticate(body.username, body.password)
-    if user is None:
-        raise HTTPException(status_code=401, detail="wrong username or password")
     settings = _settings(request)
+    if user is None:
+        limiter.failed(body.username, ip)
+        await asyncio.sleep(settings.login_failure_delay_seconds)
+        raise HTTPException(status_code=401, detail="wrong username or password")
+    limiter.succeeded(body.username)
+    session = await _sessions(request).create(
+        username=user.username,
+        role=user.role,
+        credential_tag=user.credential_tag,
+        ttl_seconds=SESSION_TTL_SECONDS,
+    )
     token = sign(
-        {"sub": user.username, "role": user.role},
-        settings.session_secret.get_secret_value(),
+        {"sub": user.username, "role": user.role, "sid": session.session_id},
+        settings.staff_session_key,
         ttl_seconds=SESSION_TTL_SECONDS,
     )
     response.set_cookie(
@@ -100,7 +131,12 @@ async def login(body: LoginBody, request: Request, response: Response) -> StaffM
 
 
 @router.post("/logout", status_code=204, dependencies=[Depends(require_csrf)])
-async def logout(response: Response) -> Response:
+async def logout(request: Request, response: Response) -> Response:
+    """End the session on the server, so a copy of the cookie stops working too."""
+    payload = verify(request.cookies.get(SESSION_COOKIE), _settings(request).staff_session_key)
+    sid = payload.get("sid") if payload else None
+    if isinstance(sid, str):
+        await _sessions(request).revoke(sid)
     response.delete_cookie(SESSION_COOKIE, path="/")
     response.status_code = 204
     return response
@@ -177,7 +213,7 @@ def _enquiry_out(e: SavedEnquiry) -> EnquiryOut:
 @router.get("/enquiries", response_model=list[EnquiryOut])
 async def list_enquiries(
     status: EnquiryStatus | None = None,
-    limit: int = 100,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
     _: StaffUser = Depends(current_staff),
     store: QuoteStore = Depends(_store),
 ) -> list[EnquiryOut]:
@@ -224,6 +260,9 @@ async def get_enquiry(
 
 
 class NoteBody(BaseModel):
+    # Stripped before the length check: a whitespace-only note is a 422, not a DB error.
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     body: str = Field(min_length=1, max_length=2000)
 
 
@@ -236,7 +275,7 @@ async def add_note(
     user: StaffUser = Depends(current_staff),
     store: QuoteStore = Depends(_store),
 ) -> EnquiryOut:
-    updated = await store.add_note(enquiry_id, author=user.username, body=body.body.strip())
+    updated = await store.add_note(enquiry_id, author=user.username, body=body.body)
     if updated is None:
         raise HTTPException(status_code=404, detail="not found")
     return _enquiry_out(updated)

@@ -25,6 +25,12 @@ TODAY = date(2026, 11, 19)
         ("3 May 2027", date(2027, 5, 3)),
         ("05/05/2027", date(2027, 5, 5)),
         ("starting 1 December 2026", date(2026, 12, 1)),
+        ("15th of January 2027", date(2027, 1, 15)),
+        ("the 3rd of May, 2027", date(2027, 5, 3)),
+        ("2027/01/10", date(2027, 1, 10)),
+        ("2027.01.10", date(2027, 1, 10)),
+        ("15/03/27", date(2027, 3, 15)),
+        ("15-03-2027", date(2027, 3, 15)),
     ],
 )
 def test_exact_dates(text: str, expected: date) -> None:
@@ -39,6 +45,21 @@ def test_numeric_date_with_two_readings_is_ambiguous() -> None:
     assert result.kind is DateKind.AMBIGUOUS
     assert set(result.candidates) == {date(2027, 1, 10), date(2027, 10, 1)}
     assert result.value is None
+
+
+def test_two_digit_year_keeps_the_ambiguity_rule() -> None:
+    result = parse_travel_date("10/01/27", today=TODAY)
+    assert result.kind is DateKind.AMBIGUOUS  # asked about, never guessed
+    assert set(result.candidates) == {date(2027, 1, 10), date(2027, 10, 1)}
+
+
+def test_ordinal_of_month_without_a_year() -> None:
+    result = parse_travel_date("1st of May", today=TODAY)
+    assert (result.kind, result.value, result.year_inferred) == (
+        DateKind.EXACT,
+        date(2027, 5, 1),
+        True,
+    )
 
 
 def test_missing_year_takes_next_occurrence_and_is_flagged() -> None:

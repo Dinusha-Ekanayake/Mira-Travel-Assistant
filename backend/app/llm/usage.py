@@ -18,6 +18,7 @@ class UsageRecord:
     output_tokens: int
     latency_ms: int
     outcome: str  # "ok" or an LLMFailure reason
+    fallback_from: str | None = None  # set when this call retried a failed cheaper route
 
 
 @dataclass

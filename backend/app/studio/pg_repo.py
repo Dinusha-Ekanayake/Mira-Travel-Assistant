@@ -13,26 +13,32 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from app.studio.models import AuditEvent, CheckReport, Revision, RevisionStatus
-from app.studio.repo import StaleRevisionError
+from app.studio.repo import (
+    ANY_LIVE,
+    AnyLive,
+    ExpectedLive,
+    LiveRevisionChangedError,
+    StaleRevisionError,
+)
 
 _SELECT_ONE = """
     SELECT revision_id, doc_id, version, status, markdown, checks, created_by, created_at,
-           reviewed_by, reviewed_at, review_note, restored_from
+           reviewed_by, reviewed_at, review_note, restored_from, base_revision_id
       FROM content_revisions WHERE revision_id = %s
 """
 _SELECT_DOC = """
     SELECT revision_id, doc_id, version, status, markdown, checks, created_by, created_at,
-           reviewed_by, reviewed_at, review_note, restored_from
+           reviewed_by, reviewed_at, review_note, restored_from, base_revision_id
       FROM content_revisions WHERE doc_id = %s ORDER BY version DESC
 """
 _SELECT_RECENT = """
     SELECT revision_id, doc_id, version, status, markdown, checks, created_by, created_at,
-           reviewed_by, reviewed_at, review_note, restored_from
+           reviewed_by, reviewed_at, review_note, restored_from, base_revision_id
       FROM content_revisions ORDER BY created_at DESC LIMIT %s
 """
 _SELECT_LIVE = """
     SELECT revision_id, doc_id, version, status, markdown, checks, created_by, created_at,
-           reviewed_by, reviewed_at, review_note, restored_from
+           reviewed_by, reviewed_at, review_note, restored_from, base_revision_id
       FROM content_revisions WHERE status = 'published'
 """
 
@@ -51,6 +57,7 @@ def _row_to_revision(row: dict[str, Any]) -> Revision:
         reviewed_at=row["reviewed_at"],
         review_note=row["review_note"],
         restored_from=row["restored_from"],
+        base_revision_id=row.get("base_revision_id"),
     )
 
 
@@ -68,20 +75,25 @@ def _params(r: Revision) -> tuple[Any, ...]:
         r.reviewed_at,
         r.review_note,
         r.restored_from,
+        r.base_revision_id,
     )
 
 
 _INSERT = """
     INSERT INTO content_revisions (revision_id, doc_id, version, status, markdown, checks,
                                    created_by, created_at, reviewed_by, reviewed_at,
-                                   review_note, restored_from)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                   review_note, restored_from, base_revision_id)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 _UPDATE = """
     UPDATE content_revisions
        SET status = %s, markdown = %s, checks = %s, reviewed_by = %s, reviewed_at = %s,
            review_note = %s
      WHERE revision_id = %s AND status = %s AND (%s::text IS NULL OR markdown = %s)
+"""
+_LOCK_LIVE = """
+    SELECT revision_id FROM content_revisions
+     WHERE doc_id = %s AND status = 'published' FOR UPDATE
 """
 _SUPERSEDE = """
     UPDATE content_revisions SET status = 'superseded'
@@ -138,11 +150,25 @@ class PgStudioRepo:
             await self._update(conn, revision, expected, expected_markdown)
         return revision
 
-    async def make_live(self, revision: Revision, *, expected: RevisionStatus | None) -> Revision:
+    async def make_live(
+        self,
+        revision: Revision,
+        *,
+        expected: RevisionStatus | None,
+        expected_live: ExpectedLive = ANY_LIVE,
+    ) -> Revision:
         from psycopg.errors import UniqueViolation
 
         try:
             async with self._pool.connection() as conn, conn.transaction():
+                if not isinstance(expected_live, AnyLive):
+                    # Lock the live row so a concurrent approval waits; if no row is live,
+                    # the partial unique index stops a second simultaneous publish.
+                    cur = await conn.execute(_LOCK_LIVE, (revision.doc_id,))
+                    row = await cur.fetchone()
+                    live = row["revision_id"] if row else None
+                    if live != expected_live:
+                        raise LiveRevisionChangedError(f"{revision.doc_id} live revision is {live}")
                 await conn.execute(_SUPERSEDE, (revision.doc_id,))
                 if expected is None:
                     await conn.execute(_INSERT, _params(revision))

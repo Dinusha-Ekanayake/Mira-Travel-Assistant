@@ -14,9 +14,7 @@ from app.content.curation import (
     ANECDOTE_DOCS,
     CONFLICT_RULES,
     EXPIRED_OFFERS,
-    INSTRUCTION_LIKE,
     STRIPPED_FRONT_MATTER,
-    SUPERSEDABLE_TYPES,
     SUPERSEDE_RULES,
     strip_hidden_comments,
 )
@@ -28,6 +26,7 @@ from app.content.models import (
     Document,
     Section,
 )
+from app.content.rules import OFFER, addresses_assistant, normalise
 
 _FRONT_MATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n(.*)\Z", re.DOTALL)
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -63,6 +62,8 @@ class _NoAliasLoader(yaml.SafeLoader):
 
 _TEXT_FIELDS = ("id", "type", "title", "status", "category", "duration", "start")
 _LIST_FIELDS = ("destinations", "hotels")
+# Front matter shown to travellers (cards, answers), scanned like body text.
+_SCANNED_TEXT_FIELDS = ("title", "category", "duration", "start")
 _MAX_FIELD_CHARS = 300
 
 
@@ -85,7 +86,9 @@ def _check_types(meta: dict[str, Any], name: str) -> None:
 
 
 @dataclass
-class _Issues:
+class ContentIssueLog:
+    """Collects curation findings while documents are parsed (reported to staff)."""
+
     items: list[ContentIssue] = field(default_factory=list)
 
     def add(self, code: ContentIssueCode, doc_id: str, message: str) -> None:
@@ -96,7 +99,7 @@ def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
 
 
-def _split_front_matter(raw: str, name: str) -> tuple[dict[str, Any], str]:
+def split_front_matter(raw: str, name: str) -> tuple[dict[str, Any], str]:
     match = _FRONT_MATTER.match(raw.replace("\r\n", "\n"))
     if not match:
         raise ContentParseError(f"{name}: missing front matter")
@@ -110,38 +113,87 @@ def _split_front_matter(raw: str, name: str) -> tuple[dict[str, Any], str]:
     return meta, match.group(2)
 
 
-def _clean_body(body: str, doc_id: str, doc_type: DocType, issues: _Issues) -> str:
+def _line_problem(line: str, doc_id: str, doc_type: DocType) -> tuple[ContentIssueCode, str] | None:
+    """Why one line of traveller-visible text must not be indexed, if it must not."""
+    probe = normalise(line)
+    if addresses_assistant(probe):
+        return ContentIssueCode.INSTRUCTION_LIKE_TEXT_REMOVED, "addressed to the assistant"
+    # Testimonials are quoted experiences, tagged as anecdotes, not company offers.
+    if doc_id not in ANECDOTE_DOCS and OFFER.search(probe):
+        return ContentIssueCode.OFFER_REMOVED, "a discount written into page copy"
+    for rule in SUPERSEDE_RULES:
+        if (
+            not rule.heading_only
+            and rule.applies_to(doc_id, doc_type)
+            and rule.pattern.search(probe)
+        ):
+            return ContentIssueCode.SUPERSEDED_TEXT_REMOVED, rule.reason
+    return None
+
+
+def _clean_body(body: str, doc_id: str, doc_type: DocType, issues: ContentIssueLog) -> str:
     body, had_comment = strip_hidden_comments(body)
     if had_comment:
         issues.add(ContentIssueCode.HIDDEN_COMMENT_REMOVED, doc_id, "hidden HTML comment removed")
     kept = []
     for line in body.split("\n"):
-        if INSTRUCTION_LIKE.search(line):
-            issues.add(
-                ContentIssueCode.INSTRUCTION_LIKE_TEXT_REMOVED,
-                doc_id,
-                f"line addressed to the assistant removed: {line.strip()[:80]!r}",
-            )
+        problem = _line_problem(line, doc_id, doc_type)
+        if problem is None:
+            kept.append(line)
             continue
-        kept.append(line)
+        code, why = problem
+        issues.add(code, doc_id, f"line removed ({why}): {line.strip()[:80]!r}")
     body = "\n".join(kept)
     for conflict in CONFLICT_RULES:
         if conflict.doc_id == doc_id and conflict.pattern.search(body):
             body = conflict.pattern.sub("", body)
             issues.add(ContentIssueCode.CONFLICTING_CLAIM_REMOVED, doc_id, conflict.reason)
-    if doc_type in SUPERSEDABLE_TYPES:
-        for rule in SUPERSEDE_RULES:
-            if not rule.heading_only and rule.pattern.search(body):
-                body = rule.pattern.sub("", body)
-                issues.add(ContentIssueCode.SUPERSEDED_TEXT_REMOVED, doc_id, rule.reason)
     return body
 
 
-def _superseding_heading(heading: str, doc_id: str, doc_type: DocType, issues: _Issues) -> bool:
-    if doc_type not in SUPERSEDABLE_TYPES:
-        return False
+def _clean_front_matter(
+    meta: dict[str, Any], doc_id: str, doc_type: DocType, issues: ContentIssueLog
+) -> tuple[dict[str, Any], str | None]:
+    """Drop traveller-visible front matter values that break the text rules.
+
+    Returns the cleaned values and, when the title itself is unsafe, a reason to keep the
+    whole document out of search (a page cannot be shown without its title).
+    """
+    cleaned = dict(meta)
+    exclusion = None
+    for key in _SCANNED_TEXT_FIELDS:
+        value = meta.get(key)
+        if (
+            not isinstance(value, str)
+            or (problem := _line_problem(value, doc_id, doc_type)) is None
+        ):
+            continue
+        code, why = problem
+        issues.add(code, doc_id, f"front matter {key} removed ({why}): {value.strip()[:80]!r}")
+        if key == "title":
+            exclusion = f"front matter title is unsafe ({why})"
+        else:
+            cleaned[key] = None
+    for key in _LIST_FIELDS:
+        values = meta.get(key) or []
+        safe = []
+        for value in values:
+            if (problem := _line_problem(value, doc_id, doc_type)) is None:
+                safe.append(value)
+                continue
+            code, why = problem
+            issues.add(code, doc_id, f"front matter {key} entry removed ({why}): {value[:80]!r}")
+        if len(safe) != len(values):
+            cleaned[key] = safe
+    return cleaned, exclusion
+
+
+def _superseding_heading(
+    heading: str, doc_id: str, doc_type: DocType, issues: ContentIssueLog
+) -> bool:
     for rule in SUPERSEDE_RULES:
-        if rule.heading_only and rule.pattern.match(heading.strip()):
+        probe = normalise(heading).strip()
+        if rule.heading_only and rule.applies_to(doc_id, doc_type) and rule.pattern.match(probe):
             issues.add(ContentIssueCode.SUPERSEDED_TEXT_REMOVED, doc_id, rule.reason)
             return True
     return False
@@ -160,7 +212,9 @@ def _day_details(heading: str, text: str) -> DayDetails | None:
     return DayDetails(number=int(match.group(1)), title=match.group(2).strip(), **values)
 
 
-def _sections(body: str, meta: dict[str, Any], doc_type: DocType, issues: _Issues) -> list[Section]:
+def _sections(
+    body: str, meta: dict[str, Any], doc_type: DocType, issues: ContentIssueLog
+) -> list[Section]:
     doc_id, title = str(meta["id"]), str(meta["title"])
     chunks: list[tuple[str, list[str]]] = [("Overview", [])]
     for line in body.split("\n"):
@@ -199,17 +253,17 @@ def _as_date(value: Any) -> date:
     return value if isinstance(value, date) else date.fromisoformat(str(value))
 
 
-def parse_document(path: Path, root: Path, issues: _Issues) -> Document:
+def parse_document(path: Path, root: Path, issues: ContentIssueLog) -> Document:
     return parse_text(path.read_text(encoding="utf-8"), path.relative_to(root).as_posix(), issues)
 
 
 def parse_text(
-    raw: str, source_path: str, issues: _Issues, *, status_override: str | None = None
+    raw: str, source_path: str, issues: ContentIssueLog, *, status_override: str | None = None
 ) -> Document:
     """Parse one document. ``status_override`` is set by the content studio, whose
     approval workflow (not the author's front matter) decides what is published."""
     name = source_path.rsplit("/", 1)[-1]
-    meta, body = _split_front_matter(raw, name)
+    meta, body = split_front_matter(raw, name)
     missing = [k for k in ("id", "type", "title", "status", "last_updated") if k not in meta]
     if missing:
         raise ContentParseError(f"{name}: front matter missing {missing}")
@@ -230,6 +284,9 @@ def parse_text(
     elif doc_id in EXPIRED_OFFERS:
         exclusion = EXPIRED_OFFERS[doc_id]
         issues.add(ContentIssueCode.EXPIRED_OFFER_EXCLUDED, doc_id, exclusion)
+    meta, unsafe_title = _clean_front_matter(meta, doc_id, doc_type, issues)
+    if exclusion is None and unsafe_title is not None:
+        exclusion = unsafe_title
     body = _clean_body(body, doc_id, doc_type, issues)
     try:
         return _build_document(meta, body, doc_id, doc_type, status, source_path, exclusion, issues)
@@ -245,7 +302,7 @@ def _build_document(
     status: str,
     source_path: str,
     exclusion: str | None,
-    issues: _Issues,
+    issues: ContentIssueLog,
 ) -> Document:
     return Document(
         doc_id=doc_id,

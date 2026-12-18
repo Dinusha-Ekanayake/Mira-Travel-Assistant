@@ -49,6 +49,8 @@ def main() -> None:
     configure_tracing(build_tracing(settings))
     catalogue = load_catalogue(settings.content_root)
     rate_book, pricing_settings = load_pricing(settings)
+    for conflict in catalogue.duration_conflicts(rate_book).values():
+        logger.warning("content/rates conflict: %s", conflict.staff_message)
     pool = build_pool(settings)
     store: QuoteStore = PgQuoteStore(pool) if pool is not None else InMemoryQuoteStore()
     idempotency: IdempotencyStore = (

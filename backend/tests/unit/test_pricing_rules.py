@@ -6,11 +6,11 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from app.pricing.engine import price_tour
-from app.pricing.models import Party, QuoteRequest, StaffQuote
+from app.pricing.models import MAX_EXTRA_BEDS_PER_ROOM, Party, QuoteRequest, StaffQuote
 from app.rates.models import RateBook
 
 pytestmark = pytest.mark.dataset
@@ -101,6 +101,9 @@ def test_price_invariants(
 ) -> None:
     today = date(2026, 11, 19)
     party = Party(adults=adults, child_ages=tuple(child_ages))
+    rooms = party.rated_adults // 2 + party.rated_adults % 2
+    # Parties needing more extra beds than the rooms take are handed off (rooming test).
+    assume(tour in {"T01", "T02", "T05"} or party.rated_children <= rooms * MAX_EXTRA_BEDS_PER_ROOM)
     q = _quote(rate_book, today, tour, date(2027, 5, 10), party)
     assert q.price_usd % 5 == 0
     assert 0 < q.deposit_usd <= q.price_usd

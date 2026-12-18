@@ -18,6 +18,7 @@ A2UI_VERSION = "v0.9"
 CATALOG_ID = "https://ceylon-compass.example/a2ui/catalogs/mira/v1"
 A2UI_OPERATIONS_KEY = "a2ui_operations"
 _ID = r"^[a-z0-9][a-z0-9-]{0,63}$"
+TOUR_ID = r"^T\d{2,3}$"
 Accent = Literal["teal", "leaf", "sun", "sky", "coral"]
 _PRIVATE_FIELD = re.compile(r"cost|margin|gross|profit|lkr|staff|internal|note", re.IGNORECASE)
 
@@ -35,9 +36,7 @@ class _Component(BaseModel):
 class EventAction(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: Literal[
-        "select_tour", "submit_party", "request_quote", "book_quote", "retry", "send_enquiry"
-    ]
+    name: Literal["select_tour", "submit_party", "book_quote", "retry", "send_enquiry"]
     context: dict[str, str | int | bool] = Field(default_factory=dict, max_length=10)
 
 
@@ -49,7 +48,7 @@ class Action(BaseModel):
 
 class TourCard(_Component):
     component: Literal["TourCard"] = "TourCard"
-    tour_id: str = Field(alias="tourId", pattern=r"^T\d{2}$")
+    tour_id: str = Field(alias="tourId", pattern=TOUR_ID)
     title: str = Field(min_length=1, max_length=120)
     duration: str = Field(max_length=40)
     category: str | None = Field(default=None, max_length=40)
@@ -85,7 +84,7 @@ class PriceBreakdown(_Component):
 
     component: Literal["PriceBreakdown"] = "PriceBreakdown"
     quote_id: str = Field(alias="quoteId", pattern=r"^Q-[A-Z0-9]{6,20}$")
-    tour_id: str = Field(alias="tourId", pattern=r"^T\d{2}$")
+    tour_id: str = Field(alias="tourId", pattern=TOUR_ID)
     tour_name: str = Field(alias="tourName", max_length=120)
     start_date: str = Field(alias="startDate", pattern=r"^\d{4}-\d{2}-\d{2}$")
     end_date: str = Field(alias="endDate", pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -120,6 +119,24 @@ class BookingForm(_Component):
     payment_terms: Literal["full", "deposit"] = Field(alias="paymentTerms")
 
 
+class ItineraryDay(_Component):
+    """One day of a published tour's itinerary, exactly as the published page has it.
+
+    Built only from a parsed day section of a public tour page: days are never invented,
+    padded or merged. No action.
+    """
+
+    component: Literal["ItineraryDay"] = "ItineraryDay"
+    tour_id: str = Field(alias="tourId", pattern=TOUR_ID)
+    tour_name: str = Field(alias="tourName", min_length=1, max_length=120)
+    day: int = Field(ge=1, le=30)
+    title: str = Field(min_length=1, max_length=120)
+    summary: str | None = Field(default=None, max_length=400)
+    meals: str | None = Field(default=None, max_length=80)
+    accommodation: str | None = Field(default=None, max_length=120)
+    source_id: str = Field(alias="sourceId", max_length=80)
+
+
 class SourceRef(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
@@ -143,6 +160,7 @@ AnyComponent = (
     | HandoffNotice
     | SourceCitation
     | BookingForm
+    | ItineraryDay
 )
 CatalogComponent = Annotated[AnyComponent, Field(discriminator="component")]
 _COMPONENT_ADAPTER: TypeAdapter[AnyComponent] = TypeAdapter(CatalogComponent)
@@ -155,6 +173,7 @@ COMPONENT_NAMES = frozenset(
         "HandoffNotice",
         "SourceCitation",
         "BookingForm",
+        "ItineraryDay",
     }
 )
 
