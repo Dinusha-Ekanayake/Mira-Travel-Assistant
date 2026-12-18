@@ -107,3 +107,25 @@ Record the infant-cap interpretation in the README’s known judgments. For the 
 | Server-side staff sessions | Sign-out and password changes end sessions. Sign-in is limited per username and per client address; the address comes only from the web server, never from a browser header. |
 | In-process limits | Rate limits and body caps protect model spend and the staff queue without a new dependency. They are per process, which is enough for one API instance; scaling out needs a shared store. |
 | ItineraryDay card | Day plans are shown from the parsed day sections of the published page only, never padded or invented. |
+
+## Completing the plan (18 Dec 2026)
+
+| Decision | Rationale and evidence |
+|---|---|
+| Jev as an optional tie-breaker | Off by default and asked only when two or more eligible public tours tie. It receives known destination ids, trip length and type, party counts and public tour summaries, never names, contact details or free text. A fixed choice set plus abstain, a 3-second timeout and a fallback to the normal matcher on any other answer. Its choice only picks a tour; it never prices or publishes. The endpoint and its data-handling terms must be checked before it is enabled. `JEV-AMBIGUOUS-MATCH`. |
+| Opt-in complex route | `MIRA_MODEL_COMPLEX_ROUTE=default` keeps the tested baseline. With `strong`, comparison and multi-part answers use the strong model and fall back to the default model on failure, recorded as `fallback_from`. The planner makes no model call. `MODEL-COMPLEX-ROUTE`; the measured comparison is `ROUTE-COMPLEX`. |
+| Node errors become the public error card | A failing node shows a friendly `StatusMessage` with a Try again action instead of ending the stream. Saves are journaled, so a retry shows what was already saved rather than saving it again. A run-level error is left only for failures outside the nodes. `UI-UNEXPECTED-ERROR`. |
+| `retry` wired, `request_quote` removed | Every action in the catalogue is now one the agent handles; a test checks this. |
+| Studio warnings for images and new facts | A draft that names an image outside the approved brand assets, or adds measurable facts that are not on the live page, gets a warning. These are warnings, not blocks: the approver checks the facts. |
+| One catalogue contract for both sides | A committed JSON summary of every card's fields is compared with the Pydantic models in a backend test and with the Zod definitions in a web test, so the two cannot drift silently. |
+| Eval runs that match the plan | Case and tag filters, model overrides for routing comparisons, a demo pricing-override run (`DEMO-DAY-MARGIN-25`, $295 instead of $315), end-to-end turn latency with an under-one-minute check, and the host's commit recorded in reports built in Docker. |
+
+### Where the build differs from the plan
+
+| Plan | Built | Why |
+|---|---|---|
+| SQLAlchemy and Alembic | psycopg with `schema.sql` and a `schema_migrations` version guard under an advisory lock | A small schema with hand-written SQL is easier to review; startup migrations are idempotent. |
+| PostgreSQL full-text search | In-process search over published sections | The content set is small, and search must match exactly what the curation step publishes. |
+| Staged rate-import revisions | The workbook is imported into memory at startup with a manifest check | Rates change only with the supplied workbook; the import report lists every anomaly. |
+| Separate enquiry, UI composer, validator and output-guard nodes | The same steps run inside the action nodes and a shared output guard | Fewer hops per turn with the same checks, each covered by tests. |
+| A LangGraph pause for studio review | A revision status machine with approval by a second person | Reviews can take days; the status lives in the database rather than a held graph thread. |

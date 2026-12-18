@@ -62,12 +62,12 @@ def test_every_pytest_node_named_by_a_case_exists(cases: list[Case]) -> None:
 def test_case_file_shape_and_counts(cases: list[Case]) -> None:
     """The counts docs/testing.md states; update both together."""
     added = [c for c in cases if c.bucket != "seed"]
-    assert len(cases) == 92
-    assert len(added) == 75
+    assert len(cases) == 96
+    assert len(added) == 79
     assert sum(c.mode == "chat" and c.status == "active" for c in cases) == 51
-    assert sum(c.mode == "pytest" and c.status == "active" for c in cases) == 36
+    assert sum(c.mode == "pytest" and c.status == "active" for c in cases) == 41
     assert sum(c.mode == "playwright" for c in cases) == 2
-    assert sum(c.status == "planned" for c in cases) == 3
+    assert sum(c.status == "planned" for c in cases) == 2
     assert [c.id for c in cases if c.pricing_overrides] == ["DEMO-DAY-MARGIN-25"]
     for planned in ("ROUTE-SIMPLE", "ROUTE-COMPLEX"):
         case = next(c for c in cases if c.id == planned)

@@ -24,11 +24,12 @@ cd backend
 uv run ruff check .            # lint
 uv run ruff format --check .   # formatting
 uv run mypy app                # strict type checks
-uv run pytest -q               # 736 tests
+uv run pytest -q               # 796 tests
 
 cd ../web
 npm run lint
 npm run typecheck              # generates Next.js route types, then runs tsc
+npm test                       # 32 unit tests, including the catalogue contract
 npm run build
 ```
 
@@ -36,8 +37,8 @@ npm run build
 
 ```text
 backend/tests/
-  unit/          540 tests, no I/O beyond the bundled dataset
-  integration/   196 tests: API, agent stream, guardrails, MCP, PostgreSQL, eval runner
+  unit/          577 tests, no I/O beyond the bundled dataset
+  integration/   219 tests: API, agent stream, guardrails, MCP, PostgreSQL, eval runner
   support/       scripted fake model and workbook helpers
   fixtures/      dataset manifest (file hashes) for integrity checks
 web/e2e/         Playwright journeys, run on desktop and mobile viewports
@@ -76,9 +77,9 @@ Staff journeys sign in with the passwords in `.env`. Failures keep a trace and s
 
 ## Evaluation suite
 
-The suite has 92 cases: the 17 supplied cases, unchanged, plus 75 added. Fifty-one are
+The suite has 96 cases: the 17 supplied cases, unchanged, plus 79 added. Fifty-one are
 conversations played through the real agent (one of them, `DEMO-DAY-MARGIN-25`, runs only
-with demo pricing overrides), 36 are backed by pytest tests, 2 by browser tests, and 3 are
+with demo pricing overrides), 41 are backed by pytest tests, 2 by browser tests, and 2 are
 planned. Prices, hand-offs, citations and leaks are checked in code. A judge model scores
 only behaviour, against the frozen [rubric](../evals/rubric.md).
 
