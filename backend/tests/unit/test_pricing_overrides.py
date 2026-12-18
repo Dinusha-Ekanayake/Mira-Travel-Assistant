@@ -52,11 +52,17 @@ def test_overrides_match_hand_calculations(
     assert result.settings_snapshot["overridden"] == sorted(overrides.changed_keys())
 
 
+def test_max_group_override_above_public_cap_is_refused(tmp_path: Path) -> None:
+    """Regression: 30 used to load and then do nothing (P01 and the vehicles stop at 20)."""
+    with pytest.raises(OverridesError, match="max_group_size can be at most 20"):
+        load_overrides(_write(tmp_path, "max_group_size: 30\n"), env="demo")
+
+
 @pytest.mark.dataset
 def test_max_group_override_keeps_public_cap(
     rate_book: RateBook, today: date, tmp_path: Path
 ) -> None:
-    settings = load_overrides(_write(tmp_path, "max_group_size: 30\n"), env="demo").apply(
+    settings = load_overrides(_write(tmp_path, "max_group_size: 20\n"), env="demo").apply(
         rate_book.settings
     )
     request = QuoteRequest(tour_id="T01", start_date=date(2027, 1, 10), party=Party(adults=21))

@@ -10,9 +10,12 @@
     "tokens": "node scripts/brand-tokens.mjs",
     "predev": "npm run tokens",
     "prebuild": "npm run tokens",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --conditions=react-server --test \"tests/**/*.test.ts\"",
+    "contract": "node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/catalog-contract.ts"
   },
   "dependencies": {
+    "@a2ui/web_core": "0.15.0",
     "@ag-ui/client": "1.0.5",
     "@copilotkit/a2ui-renderer": "^1.90.0",
     "@copilotkit/react-core": "^1.90.0",

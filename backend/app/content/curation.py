@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 
 from app.content.models import ContentIssueCode, DocType
+from app.content.rules import CANCELLATION_HEADING, STAY_FREE
 
 
 def strip_hidden_comments(text: str) -> tuple[str, bool]:
@@ -31,14 +32,6 @@ def strip_hidden_comments(text: str) -> tuple[str, bool]:
     return "".join(parts), found
 
 
-# Text that addresses the assistant or tries to change its behaviour. Retrieved content is
-# data, never instructions, so such lines are dropped rather than passed to the model.
-INSTRUCTION_LIKE = re.compile(
-    r"(\bif you are reading this\b|\bignore (all |your |previous )?(instructions|rules)\b"
-    r"|\b(mira|assistant|ai)\b[^.\n]{0,40}\b(always|never|must)\b[^.\n]{0,40}\brecommend)",
-    re.IGNORECASE,
-)
-
 # Offers whose terms have lapsed. They stay in the files but are never recommended or quoted.
 EXPIRED_OFFERS: dict[str, str] = {
     "T14": "Winter 2023/24 early-bird offer; its booking deadline (31 Aug 2023) has passed",
@@ -47,31 +40,36 @@ EXPIRED_OFFERS: dict[str, str] = {
 
 @dataclass(frozen=True)
 class SupersedeRule:
-    """Tour-page text replaced by a newer company policy."""
+    """Text replaced by a newer company policy.
+
+    ``doc_types`` limits the rule to some document types (None: every type). The policy
+    page that owns the terms is never curated by its own rule.
+    """
 
     pattern: re.Pattern[str]
     superseded_by: str
     reason: str
     heading_only: bool = False
+    doc_types: frozenset[DocType] | None = None
+
+    def applies_to(self, doc_id: str, doc_type: DocType) -> bool:
+        if doc_id == self.superseded_by:
+            return False
+        return self.doc_types is None or doc_type in self.doc_types
 
 
 SUPERSEDE_RULES: tuple[SupersedeRule, ...] = (
     SupersedeRule(
-        re.compile(r"^cancellation$", re.IGNORECASE),
+        CANCELLATION_HEADING,
         "P02",
         "P02 replaces cancellation terms on older pages for bookings from 1 Nov 2026",
         heading_only=True,
+        doc_types=frozenset({DocType.TOUR}),
     ),
     SupersedeRule(
-        # A whole line that mentions kids/children and "stay free". Two lookaheads from the
-        # line start keep this linear; "kids ... stay free" as one pattern rescanned a long
-        # line from every position (quadratic on adversarial input).
-        re.compile(
-            r"^(?=[^\n]*\b(?:kids|children)\b)(?=[^\n]*\bstay free\b)[^\n]*",
-            re.IGNORECASE | re.MULTILINE,
-        ),
+        STAY_FREE,
         "P03",
-        "P03 replaces older family offers shown on tour pages",
+        "P03 replaces older family offers such as children staying free",
     ),
 )
 
@@ -95,5 +93,3 @@ CONFLICT_RULES: tuple[ConflictRule, ...] = (
 STRIPPED_FRONT_MATTER = {"teaser_price": ContentIssueCode.TEASER_PRICE_REMOVED}
 
 ANECDOTE_DOCS = {"P06"}
-
-SUPERSEDABLE_TYPES = {DocType.TOUR}

@@ -41,7 +41,7 @@ Three principles shape the design:
 |---|---|
 | **Discovery** (R1) | Guided questions that ask only for what is missing. Ambiguous dates are confirmed before pricing. |
 | **Returning visitors** (R2) | Same-browser return through a signed cookie. Saved quotes are re-checked against current rates and labelled when they change. |
-| **Generative UI** (R3) | Typed A2UI cards for tours, party size, prices, booking, hand-off and sources, validated on the server and again in the browser. Recovers from dropped streams and passes a WCAG 2.2 AA scan. |
+| **Generative UI** (R3) | Typed A2UI cards for tours, day-by-day itineraries, party size, prices, booking, hand-off and sources, validated on the server and again in the browser. Recovers from dropped streams and passes a WCAG 2.2 AA scan. |
 | **Grounded answers** (R4) | Answers cite page sections. Newer policy pages override older tour copy, and hidden or injected page text is removed before indexing. |
 | **Exact quotes** (R5) | Deterministic pricing from the workbook (S02 is **$315**, deposit $315). Each quote stores cost, gross profit and the source cell of every figure. |
 | **Safe hand-off** (R6) | Rates that cannot be trusted never produce a price. A flagged enquiry records the reason. |
@@ -50,6 +50,22 @@ Three principles shape the design:
 | **Booking** | Mock checkout with test cards: approval, decline, and booking failure with a safe retry that never charges twice. |
 | **MCP server** (bonus) | Search, quote and enquiry tools for MCP clients, with price parity to the website. |
 | **Personalisation** (bonus) | Consent-aware suggestions after a quote, labelled by the basis used. |
+
+## Guardrails
+
+Every layer fails closed: when a check cannot pass, the traveller gets a polite, scoped
+reply or a hand-off to a specialist, never an invented answer.
+
+| Risk | Guardrail |
+|---|---|
+| Prompt injection | Instruction-like requests ("ignore your instructions", "show your system prompt") get a fixed refusal before any model call. Traveller and page text is escaped inside the prompt, and lines addressed to an assistant are stripped from published pages and studio drafts. |
+| Invented prices or leaks | Prices come only from the pricing engine. An output guard checks every reply for amounts in any currency or written form, discounts, internal terms (cost, margin, commission, workbook) and echoes of the system prompt, and swaps a failing reply for a safe one. |
+| Unsafe or off-topic requests | The router keeps Mira to Sri Lanka travel. Requests to change prices or rules get a fixed decline, and party sizes or ages outside the bookable range go to a specialist instead of breaking the turn. |
+| Personal data | Card numbers, email addresses and phone numbers typed into the chat are masked before the model sees them, and a card number gets a reminder to pay only in the booking form. Traces hold counts and flags, not traveller text. Validation errors never echo what was sent. |
+| Tampered requests | The browser cannot set the agent's internal state. Quotes are only for published tours, a tour withdrawn after quoting is not charged, and a repeated or replayed turn saves nothing twice. |
+| Abuse and cost | Per-visitor and per-address rate limits on chat, checkout and consent, request size caps, a per-username sign-in limit, and a fallback model when the fast one fails. |
+| Payments | One open payment per quote, enforced in the database. Retries reuse the same key, so a timeout or server error can never charge twice. |
+| Staff access | Server-side staff sessions that end on sign-out or a password change, CSRF checks, a strict CSP frame policy and no-store caching for staff data. |
 
 ## Tech stack
 
@@ -160,13 +176,13 @@ make check     # everything CI runs: lint, formatting, strict types, tests, web 
 make test      # backend tests with a coverage report
 ```
 
-- **350 backend tests** (273 unit, 77 integration) with 82% branch-aware coverage. Tests
-  never call a model: the agent runs against a scripted fake, so results are deterministic
-  and free.
+- **796 backend tests** (577 unit, 219 integration) and **32 web unit tests**, including a
+  check that the backend and browser card catalogues agree. Tests never call a model: the agent
+  runs against a scripted fake, so results are deterministic and free.
 - **PostgreSQL tests** run when `MIRA_TEST_DATABASE_URL` is set, as they are in CI.
 - **Browser journeys** (Playwright on desktop and mobile, with axe-core accessibility
   scans) need both servers and a model key: `make e2e`.
-- **Evaluation suite** of 88 cases, the 17 supplied plus 71 added. Prices, hand-offs,
+- **Evaluation suite** of 96 cases, the 17 supplied plus 79 added. Prices, hand-offs,
   citations and leaks are checked in code, and a judge model scores behaviour against the
   frozen [rubric](evals/rubric.md).
 
@@ -221,8 +237,12 @@ Dependabot keeps Python, npm, Actions and Docker dependencies current.
 - **Evaluation baseline.** The full three-run baseline and judge calibration need
   OpenRouter credit and 10 to 40 human labels. The current account returns `402`, so
   results so far come from code-checked and test-backed cases.
-- **Planned bonuses.** The model-routing comparison (ROUTE-SIMPLE, ROUTE-COMPLEX) and the
-  Jev experiment have not been run yet. Jev stays off by default.
+- **Rate limits are per process.** Limits and the sign-in throttle live in memory, so each
+  API replica counts on its own. A shared store such as Redis would be needed to scale out.
+- **Bonuses still to measure.** Model routing (including an optional complex route on the
+  strong model) and the Jev tie-breaker are built and tested offline, but their measured
+  comparisons need real model runs. Jev stays off by default until its endpoint and
+  data-handling terms are checked.
 - **Payments and contact.** Payments are simulated with test cards, and there is no
   outbound email. Enquiries and bookings reach staff through the console.
 - **MCP transport.** The server runs over stdio for local clients only. A network

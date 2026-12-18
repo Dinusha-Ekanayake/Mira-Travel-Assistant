@@ -1,0 +1,21 @@
+# Demo-only pricing overrides: a partial override of the rate workbook's Settings tab.
+# Used only by the live pricing-rule demo, never by the regular app:
+#
+#   docker compose run --rm eval --tags pricing --case DEMO-DAY-MARGIN-25 \
+#     --pricing-overrides config/pricing_overrides.example.yaml
+#
+# The flag switches the evaluation run to the isolated demo environment (MIRA_ENV=demo);
+# the API refuses an overrides file in any other environment.
+#
+# Allowed keys (omitted keys keep their workbook values; unknown or duplicate keys and
+# out-of-range values are refused before anything runs):
+#   day_tour_margin, multi_day_tour_margin   decimal, 0 to 0.9
+#   multi_day_deposit_rate                   decimal, above 0 and up to 1
+#   rounding_step_usd                        decimal, 0.01 to 100
+#   fx_lkr_per_usd                           decimal, 1 to 10000
+#   full_payment_window_days                 whole number, 0 to 365
+#   max_group_size                           whole number, 1 to 20
+#
+# Quote decimals so the written digits are kept exactly.
+
+day_tour_margin: "0.25" # workbook: 0.30. S02 (T01, 2 adults, 10 January 2027): $315 -> $295

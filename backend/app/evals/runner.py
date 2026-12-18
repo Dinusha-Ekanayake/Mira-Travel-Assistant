@@ -44,6 +44,7 @@ class RunResult:
     usage: list[UsageRecord]
     trace_urls: list[str] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
+    turn_ms: list[float] = field(default_factory=list)  # end-to-end time of each turn
 
 
 @dataclass
@@ -60,12 +61,36 @@ class CaseResult:
         return len({r.passed for r in self.runs}) <= 1
 
 
-def eval_settings(*, tracing: bool) -> Settings:
-    """Real model access from .env, a fixed booking date and a disposable in-memory store."""
-    base = Settings()
-    return base.model_copy(
-        update={"today": BOOKING_DATE, "database_url": None, "tracing_enabled": tracing}
-    )
+MODEL_ROUTES = ("default", "fast", "strong")
+
+
+def eval_settings(
+    *,
+    tracing: bool,
+    models: dict[str, str] | None = None,
+    pricing_overrides: Path | None = None,
+    base: Settings | None = None,
+) -> Settings:
+    """Real model access from .env, a fixed booking date and a disposable in-memory store.
+
+    ``models`` maps a route (default, fast, strong) to a model id for this run only, for
+    the routing comparison. ``pricing_overrides`` switches the run to the isolated demo
+    environment with that override file; it is the operator's explicit opt-in.
+    """
+    base = base if base is not None else Settings()
+    update: dict[str, Any] = {
+        "today": BOOKING_DATE,
+        "database_url": None,
+        "tracing_enabled": tracing,
+    }
+    for route, model in (models or {}).items():
+        if route not in MODEL_ROUTES:
+            raise ValueError(f"unknown model route {route!r}")
+        update[f"model_{route}"] = model
+    if pricing_overrides is not None:
+        update["env"] = "demo"
+        update["pricing_overrides"] = pricing_overrides
+    return base.model_copy(update=update)
 
 
 def _trace_urls(t: Transcript) -> list[str]:
@@ -75,10 +100,18 @@ def _trace_urls(t: Transcript) -> list[str]:
 
 
 def run_chat_cases(
-    cases: list[Case], *, runs: int, settings: Settings, use_judge: bool, progress: Any = print
+    cases: list[Case],
+    *,
+    runs: int,
+    settings: Settings,
+    use_judge: bool,
+    progress: Any = print,
+    llm: Any | None = None,
 ) -> list[CaseResult]:
+    """Play each case ``runs`` times through the real app. ``llm`` replaces the model
+    client (tests pass a scripted fake); unset, the app calls the configured models."""
     store = InMemoryQuoteStore()
-    app = create_app(settings, store=store, visitors=InMemoryVisitorStore())
+    app = create_app(settings, llm=llm, store=store, visitors=InMemoryVisitorStore())
     catalogue = load_catalogue(settings.content_root)
     allowed = published_amounts([s.text for d in catalogue.public_documents() for s in d.sections])
     judge = Judge(LLMClient(settings), REPO_ROOT / "evals" / "rubric.md") if use_judge else None
@@ -111,6 +144,7 @@ def run_chat_cases(
                         usage=get_meter().since(mark),
                         trace_urls=_trace_urls(transcript),
                         failures=failures,
+                        turn_ms=[t.latency_ms for t in transcript.turns],
                     )
                 )
                 progress(f"{case.id} run {n}: {'PASS' if not failures else 'FAIL'}")
@@ -163,12 +197,30 @@ def run_pytest_cases(cases: list[Case], progress: Any = print) -> list[CaseResul
     return results
 
 
-def _junit_outcomes(path: Path) -> dict[str, bool]:
-    """Map 'tests/x.py::test_name[param]' to passed."""
+def _node_prefix(classname: str, root: Path) -> str:
+    """'tests.unit.test_x.TestThing' -> 'tests/unit/test_x.py::TestThing'.
+
+    The module is the longest dotted prefix that is a file under ``root``; what follows
+    is the (possibly nested) test class. Without the file, a part that starts with an
+    upper-case letter is taken as the first class, as pytest names them.
+    """
+    parts = [p for p in classname.split(".") if p]
+    split = None
+    for i in range(len(parts), 0, -1):
+        if (root / ("/".join(parts[:i]) + ".py")).is_file():
+            split = i
+            break
+    if split is None:
+        split = next((i for i, p in enumerate(parts) if p[:1].isupper()), len(parts))
+    module = "/".join(parts[:split]) + ".py"
+    return "::".join([module, *parts[split:]])
+
+
+def _junit_outcomes(path: Path, root: Path = BACKEND_ROOT) -> dict[str, bool]:
+    """Map 'tests/x.py::test_name[param]' (or 'tests/x.py::Class::test_name') to passed."""
     outcome: dict[str, bool] = {}
     for tc in ET.parse(path).getroot().iter("testcase"):  # noqa: S314 - our own pytest output
-        module = (tc.get("classname") or "").replace(".", "/") + ".py"
-        node = f"{module}::{tc.get('name')}"
+        node = f"{_node_prefix(tc.get('classname') or '', root)}::{tc.get('name')}"
         failed = any(child.tag in {"failure", "error"} for child in tc)
         skipped = any(child.tag == "skipped" for child in tc)
         outcome[node] = not failed and not skipped

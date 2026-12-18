@@ -29,6 +29,8 @@ class ContentIssueCode(StrEnum):
     DRAFT_EXCLUDED = "draft_excluded"
     EXPIRED_OFFER_EXCLUDED = "expired_offer_excluded"
     MALFORMED_DOCUMENT = "malformed_document"
+    OFFER_REMOVED = "offer_removed"
+    DURATION_CONFLICT = "duration_conflict"
 
 
 class ContentIssue(_Frozen):

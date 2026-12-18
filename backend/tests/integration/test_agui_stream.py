@@ -188,15 +188,18 @@ def test_model_failure_degrades_to_a_question(store: InMemoryQuoteStore) -> None
 def test_internal_errors_are_not_exposed(
     store: InMemoryQuoteStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import app.agent.nodes.pricing_node as pricing_node
+    import app.agent.quoting as quoting
 
     def boom(*_: Any, **__: Any) -> None:
         raise RuntimeError("secret stack detail: Hotels!F12 cost 25000")
 
-    monkeypatch.setattr(pricing_node, "price_tour", boom)
+    monkeypatch.setattr(quoting, "price_tour", boom)
     client = TestClient(create_app(_settings(), llm=FakeLLM({"router": _router}), store=store))
     events = _run(client, f"t-{uuid.uuid4().hex}", [{"id": "u1", "role": "user", "content": QUICK}])
-    assert [e for e in events if e["type"] == "RUN_ERROR"]
+    # The failure inside the node becomes the public error card, not a broken stream.
+    assert not [e for e in events if e["type"] == "RUN_ERROR"]
+    status = [c for c in _components(events) if c["component"] == "StatusMessage"]
+    assert [s["tone"] for s in status] == ["error"]
     assert "Hotels!" not in json.dumps(events)
     assert "secret" not in json.dumps(events)
 

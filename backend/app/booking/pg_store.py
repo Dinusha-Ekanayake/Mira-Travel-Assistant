@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from importlib import resources
 from typing import Any
 
@@ -24,12 +26,58 @@ from app.pricing.models import StaffQuote
 _COMPUTED = {"balance_usd"}
 
 
-async def apply_schema(pool: AsyncConnectionPool[Any]) -> None:
-    sql = resources.files("app.db").joinpath("schema.sql").read_text(encoding="utf-8")
+# Bump when schema.sql changes in a way older code must not run against.
+SCHEMA_VERSION = 3
+# Arbitrary, fixed advisory-lock id shared by every Mira process on the database.
+SCHEMA_LOCK_ID = 0x4D495241  # "MIRA"
+
+
+class SchemaVersionError(RuntimeError):
+    """The database was migrated by a newer build than this one."""
+
+
+@asynccontextmanager
+async def schema_lock(pool: AsyncConnectionPool[Any]) -> AsyncIterator[None]:
+    """Session-level advisory lock for startup steps that run on other connections
+    (the LangGraph checkpointer's own migrations)."""
     async with pool.connection() as conn:
+        await conn.execute("SELECT pg_advisory_lock(%s)", (SCHEMA_LOCK_ID,))
+        try:
+            yield
+        finally:
+            await conn.execute("SELECT pg_advisory_unlock(%s)", (SCHEMA_LOCK_ID,))
+
+
+async def apply_schema(pool: AsyncConnectionPool[Any]) -> None:
+    """Apply schema.sql in one transaction, one process at a time.
+
+    The API and the MCP server both run this at startup. Without the lock two processes
+    can interleave DDL (for example both dropping and re-adding the same constraint) and
+    one fails to boot. The transaction-scoped lock is released at commit or rollback.
+    """
+    sql = resources.files("app.db").joinpath("schema.sql").read_text(encoding="utf-8")
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute("SELECT pg_advisory_xact_lock(%s)", (SCHEMA_LOCK_ID,))
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations ("
+            " version INT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+        )
+        row = await (
+            await conn.execute("SELECT max(version) AS v FROM schema_migrations")
+        ).fetchone()
+        current = row["v"] if row and row["v"] is not None else 0
+        if current > SCHEMA_VERSION:
+            raise SchemaVersionError(
+                f"database schema is version {current}, newer than this build "
+                f"({SCHEMA_VERSION}); deploy the newer build"
+            )
         # Trusted DDL shipped with the package. It holds several statements, so it must not
         # be sent as a prepared statement (the app pool prepares every query).
         await conn.execute(sql, prepare=False)
+        await conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (%s) ON CONFLICT DO NOTHING",
+            (SCHEMA_VERSION,),
+        )
 
 
 def _quote_from_row(row: dict[str, Any]) -> SavedQuote:
