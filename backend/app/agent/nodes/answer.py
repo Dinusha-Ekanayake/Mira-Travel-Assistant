@@ -43,6 +43,25 @@ _ITINERARY = re.compile(
     re.IGNORECASE,
 )
 
+# Questions that weigh several things against each other, or ask several things at once.
+# They take the "complex" model route (the strong model when MIRA_MODEL_COMPLEX_ROUTE is
+# "strong"); everything else stays on the tested default route.
+_COMPARISON = re.compile(
+    r"\b(?:compare|comparison|comparing|difference|differences|differ|versus|vs\.?|"
+    r"which\s+(?:one|tour|is|should|would))\b",
+    re.IGNORECASE,
+)
+COMPLEX_QUESTION_CHARS = 240
+
+
+def is_complex_question(question: str) -> bool:
+    """A deterministic test for turns worth the stronger model (never a price)."""
+    return (
+        bool(_COMPARISON.search(question))
+        or len(question) > COMPLEX_QUESTION_CHARS
+        or question.count("?") >= 2
+    )
+
 
 class AnswerOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -164,7 +183,7 @@ def make_answer(deps: GraphDeps) -> Any:
         if hits:
             result = await deps.llm.structured(
                 name="grounded_answer",
-                route="default",
+                route="complex" if is_complex_question(question) else "default",
                 system=ANSWER_PROMPT,
                 messages=[
                     {

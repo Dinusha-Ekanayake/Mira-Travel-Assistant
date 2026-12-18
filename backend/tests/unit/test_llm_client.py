@@ -266,3 +266,71 @@ def test_generation_output_is_projected_not_dumped() -> None:
     assert "Amaya" not in exported
     assert "wedding" not in exported
     assert "has_date" in exported  # the projection was recorded instead
+
+
+def _complex_call(complex_route: str, *outcomes: Any) -> tuple[Any, _Sequence]:
+    fake = _Sequence(*outcomes)
+    settings = _settings().model_copy(update={"model_complex_route": complex_route})
+    client = LLMClient(settings, client=fake)
+    result = asyncio.run(
+        client.structured(
+            name="grounded_answer",
+            route="complex",
+            system="sys",
+            messages=[{"role": "user", "content": "hi"}],
+            output_model=Intent,
+        )
+    )
+    return result, fake
+
+
+def test_complex_route_defaults_to_the_default_model() -> None:
+    assert _settings().model_complex_route == "default"
+    result, fake = _complex_call("default", _Response([_Block('{"intent": "info", "adults": 1}')]))
+    assert result == Intent(intent="info", adults=1)
+    assert [c["model"] for c in fake.calls] == [_settings().model_default]
+    assert LLMClient(_settings(), client=fake).model_for("complex") == _settings().model_default
+
+
+def test_complex_route_can_use_the_strong_model() -> None:
+    result, fake = _complex_call("strong", _Response([_Block('{"intent": "info", "adults": 1}')]))
+    assert result == Intent(intent="info", adults=1)
+    assert [c["model"] for c in fake.calls] == [_settings().model_strong]
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        anthropic.APITimeoutError(request=httpx.Request("POST", "https://example.invalid")),
+        _Response([_Block("")], stop_reason="refusal"),
+        _Response([_Block("not json")]),
+    ],
+)
+def test_a_failed_strong_complex_call_falls_back_to_default(first: Any) -> None:
+    from app.llm.usage import get_meter
+
+    mark = get_meter().mark()
+    result, fake = _complex_call(
+        "strong", first, _Response([_Block('{"intent": "quote", "adults": 2}')])
+    )
+    assert result == Intent(intent="quote", adults=2)
+    assert [c["model"] for c in fake.calls] == [_settings().model_strong, _settings().model_default]
+    records = get_meter().since(mark)
+    assert [(r.model, r.fallback_from) for r in records][-2:] == [
+        (_settings().model_strong, None),
+        (_settings().model_default, "strong"),
+    ]
+
+
+def test_strong_by_name_is_not_retried() -> None:
+    refusal = _Response([_Block("")], stop_reason="refusal")
+    result, fake = _fallback_call("strong", refusal)
+    assert isinstance(result, LLMFailure)
+    assert len(fake.calls) == 1
+
+
+def test_complex_route_setting_is_validated() -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, model_complex_route="opus")  # type: ignore[call-arg]

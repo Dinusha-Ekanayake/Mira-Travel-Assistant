@@ -9,7 +9,10 @@ Rules from the plan (section 2), enforced here so no node can break them:
 - every call is a Langfuse generation span with model id and token usage; its input
   is described (sizes and schema) and its output projected by the caller, so neither
   the prompt nor the model's copy of traveller text is exported;
-- a failed ``fast`` call is retried once on ``default`` (recorded in the usage meter).
+- a failed ``fast`` call is retried once on ``default`` (recorded in the usage meter);
+- ``complex`` is a logical route for harder turns: ``default`` unless
+  ``MIRA_MODEL_COMPLEX_ROUTE=strong``, which tries ``strong`` first and falls back to
+  ``default`` the same way.
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ from app.observability.tracing import get_tracing
 logger = logging.getLogger("mira.llm")
 
 Route = Literal["fast", "default", "strong"]
+# What a caller may ask for: a model route, or "complex", resolved from settings.
+RouteRequest = Literal["fast", "default", "strong", "complex"]
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -67,6 +72,7 @@ class LLMClient:
             "default": settings.model_default,
             "strong": settings.model_strong,
         }
+        self._complex_route: Route = settings.model_complex_route
         self._client: Any = client if client is not None else self._build_client(settings)
 
     @staticmethod
@@ -92,14 +98,14 @@ class LLMClient:
     def configured(self) -> bool:
         return self._client is not None
 
-    def model_for(self, route: Route) -> str:
-        return self._models[route]
+    def model_for(self, route: RouteRequest) -> str:
+        return self._models[self._routes(route)[0][0]]
 
     async def structured(
         self,
         *,
         name: str,
-        route: Route,
+        route: RouteRequest,
         system: str,
         messages: list[dict[str, Any]],
         output_model: type[T],
@@ -111,8 +117,9 @@ class LLMClient:
 
         ``trace_output`` projects the parsed output to what the generation span may
         record (callers pass one that drops traveller text); without it only the field
-        names are traced. A failure on the ``fast`` route is retried once on
-        ``default``, and the meter records that call as a fallback.
+        names are traced. A failure on the ``fast`` route (or on ``strong`` when it serves
+        the ``complex`` route) is retried once on ``default``, and the meter records that
+        call as a fallback.
         """
         if self._client is None:
             return LLMFailure("not_configured", "no model credentials configured")
@@ -134,9 +141,15 @@ class LLMClient:
             logger.info("model call %s failed on %s: %s", name, attempt_route, result.reason)
         return result
 
-    @staticmethod
-    def _routes(route: Route) -> list[tuple[Route, Route | None]]:
-        """The route to try, then (for ``fast`` only) ``default`` as the fallback."""
+    def _routes(self, route: RouteRequest) -> list[tuple[Route, Route | None]]:
+        """The route to try, then ``default`` as the fallback for ``fast`` and ``complex``.
+
+        ``strong`` asked for by name (the eval judge) is not retried on another model.
+        """
+        if route == "complex":
+            if self._complex_route == "strong":
+                return [("strong", None), ("default", "strong")]
+            return [("default", None)]
         if route == "fast":
             return [("fast", None), ("default", "fast")]
         return [(route, None)]

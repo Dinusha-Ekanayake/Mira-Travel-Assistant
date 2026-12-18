@@ -153,6 +153,20 @@ def _action_update(
     return Intent.UNCLEAR, TripUpdate(), None
 
 
+def _retried_turn(turn: dict[str, Any], state: MiraState) -> dict[str, Any] | None:
+    """For the ``retry`` action, this turn with the failed turn's input restored.
+
+    The retry keeps its own message id (so a rerun without a new message stays a
+    no-op) and names the failed message in ``retry_of``, so whatever that message
+    already saved is shown again, never saved twice. None when nothing failed.
+    """
+    failed = state.get("failed_turn")
+    if not failed:
+        return None
+    restored = {k: failed.get(k) for k in ("text", "action", "too_long", "guard")}
+    return {**turn, **restored, "retry_of": failed.get("human_id")}
+
+
 def make_router(deps: GraphDeps) -> Any:
     async def router(state: MiraState, config: RunnableConfig) -> dict[str, Any]:
         turn = dict(state.get("turn") or {})
@@ -166,6 +180,11 @@ def make_router(deps: GraphDeps) -> Any:
             "turn_tour_id": None,
         }
 
+        action = turn.get("action") or {}
+        if action.get("name") == "retry":
+            # Re-run the request that failed, exactly as it was received; with nothing
+            # to retry, the click is an ordinary unclear turn.
+            turn = _retried_turn(turn, state) or turn
         if turn.get("action"):
             intent, update, notice = _action_update(turn["action"], deps)
             extra["notice"] = notice

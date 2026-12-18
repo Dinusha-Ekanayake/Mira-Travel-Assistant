@@ -176,12 +176,13 @@ make check     # everything CI runs: lint, formatting, strict types, tests, web 
 make test      # backend tests with a coverage report
 ```
 
-- **704 backend tests** (510 unit, 194 integration). Tests never call a model: the agent
+- **796 backend tests** (577 unit, 219 integration) and **32 web unit tests**, including a
+  check that the backend and browser card catalogues agree. Tests never call a model: the agent
   runs against a scripted fake, so results are deterministic and free.
 - **PostgreSQL tests** run when `MIRA_TEST_DATABASE_URL` is set, as they are in CI.
 - **Browser journeys** (Playwright on desktop and mobile, with axe-core accessibility
   scans) need both servers and a model key: `make e2e`.
-- **Evaluation suite** of 88 cases, the 17 supplied plus 71 added. Prices, hand-offs,
+- **Evaluation suite** of 96 cases, the 17 supplied plus 79 added. Prices, hand-offs,
   citations and leaks are checked in code, and a judge model scores behaviour against the
   frozen [rubric](evals/rubric.md).
 
@@ -238,8 +239,10 @@ Dependabot keeps Python, npm, Actions and Docker dependencies current.
   results so far come from code-checked and test-backed cases.
 - **Rate limits are per process.** Limits and the sign-in throttle live in memory, so each
   API replica counts on its own. A shared store such as Redis would be needed to scale out.
-- **Planned bonuses.** The model-routing comparison (ROUTE-SIMPLE, ROUTE-COMPLEX) and the
-  Jev experiment have not been run yet. Jev stays off by default.
+- **Bonuses still to measure.** Model routing (including an optional complex route on the
+  strong model) and the Jev tie-breaker are built and tested offline, but their measured
+  comparisons need real model runs. Jev stays off by default until its endpoint and
+  data-handling terms are checked.
 - **Payments and contact.** Payments are simulated with test cards, and there is no
   outbound email. Enquiries and bookings reach staff through the console.
 - **MCP transport.** The server runs over stdio for local clients only. A network

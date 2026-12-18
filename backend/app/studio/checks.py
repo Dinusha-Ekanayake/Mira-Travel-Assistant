@@ -8,15 +8,22 @@ Blocking findings stop a revision from being submitted or published:
 - malformed front matter, or an id that does not match the document being edited.
 
 Warnings are shown to staff but do not stop publication, for example a tour without a
-costing row. Approval never adds rates: such a tour is searchable once published, but
-Mira still hands every price request for it to a specialist.
+costing row, or an image the brand assets do not include (the dataset supplies no
+photos, so such an image cannot be shown; staff are told it is unavailable). Approval
+never adds rates: such a tour is searchable once published, but Mira still hands every
+price request for it to a specialist.
+
+Limit on evidence: these checks cannot verify a new factual statement (a distance, a
+duration, a count). New measurable details are flagged as a warning so the approver
+checks them against a source before approving; approval is that human check.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 
 from app.content.consistency import duration_conflict
 from app.content.curation import CONFLICT_RULES, SUPERSEDE_RULES
@@ -26,7 +33,14 @@ from app.content.rules import ASSISTANT_DIRECTED, OFFER, normalise
 from app.rates.models import RateBook
 from app.studio.models import CheckFinding, CheckReport, Severity
 
-__all__ = ["MAX_MARKDOWN_CHARS", "CheckContext", "check_revision", "normalise"]
+__all__ = [
+    "IMAGE_SUFFIXES",
+    "MAX_MARKDOWN_CHARS",
+    "CheckContext",
+    "available_images",
+    "check_revision",
+    "normalise",
+]
 
 MAX_MARKDOWN_CHARS = 50_000
 
@@ -58,6 +72,22 @@ _ID_PREFIX = {
     DocType.PAGE: "P",
 }
 _HOTEL_STAY = re.compile(r"\s*\(.*\)\s*$")
+IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".avif"})
+_IMAGE_REFS = (
+    re.compile(r"!\[[^\]\n]{0,200}\]\(\s*<?([^)\s>]{1,300})"),  # markdown image
+    re.compile(r"<img\b[^>]{0,300}?\bsrc\s*=\s*[\"']([^\"']{1,300})", re.IGNORECASE),
+    re.compile(
+        r"(?<![\w/.-])((?:[\w~:-]+/){0,8}[\w~-][\w.~-]{0,100}\.(?:jpe?g|png|gif|webp|svg|avif))\b",
+        re.IGNORECASE,
+    ),
+)
+# Measurable details (distances, durations, heights, counts) that need a source.
+_MEASURED_FACT = re.compile(
+    r"\b\d[\d,.]{0,8}\s?(?:km|kilometres?|kilometers?|miles?|metres?|meters?|m|feet|ft"
+    r"|hours?|hrs?|minutes?|mins?|steps|species|acres|hectares|°c|%)(?![\w])",
+    re.IGNORECASE,
+)
+_MAX_LISTED = 3
 _HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
 
 
@@ -70,6 +100,23 @@ class CheckContext:
     rate_book: RateBook
     existing_types: Mapping[str, DocType] = field(default_factory=dict)
     public_ids: frozenset[str] = frozenset()
+    # Image files staff may use (dataset brand/ assets and published assets), as
+    # relative paths; a reference matches by path or file name.
+    image_assets: frozenset[str] = frozenset()
+    # The live text of each document, to tell new factual details from existing ones.
+    live_text: Mapping[str, str] = field(default_factory=dict)
+
+
+def available_images(roots: Iterable[Path]) -> frozenset[str]:
+    """Image files under the given asset folders, as paths relative to each folder."""
+    found: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*"):
+            if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES:
+                found.add(path.relative_to(root).as_posix())
+    return frozenset(found)
 
 
 def _block(code: str, message: str) -> CheckFinding:
@@ -219,6 +266,62 @@ def _coverage_findings(
     return found
 
 
+def _image_refs(markdown: str) -> list[str]:
+    refs: dict[str, None] = {}
+    for pattern in _IMAGE_REFS:
+        for match in pattern.finditer(markdown):
+            refs.setdefault(match.group(1).strip(), None)
+    return list(refs)
+
+
+def _image_available(ref: str, assets: frozenset[str]) -> bool:
+    if re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.IGNORECASE):
+        return False  # an outside address: no rights and no copy in our assets
+    path = ref.split("#", 1)[0].split("?", 1)[0].lstrip("./")
+    names = {PurePosixPath(a).name for a in assets}
+    return path in assets or PurePosixPath(path).name in names
+
+
+def _image_findings(markdown: str, ctx: CheckContext) -> list[CheckFinding]:
+    """Tell staff when a requested image is not among the approved assets."""
+    return [
+        _warn(
+            "image_unavailable",
+            f"The image {ref[:80]!r} is not in our brand or published assets, so it can't "
+            "be shown. Ask for the asset, or use the brand colours and approved text instead.",
+        )
+        for ref in _image_refs(markdown)
+        if not _image_available(ref, ctx.image_assets)
+    ]
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def _evidence_findings(body: str, doc_id: str, ctx: CheckContext) -> list[CheckFinding]:
+    """New measurable details the studio cannot verify: the approver checks a source."""
+    live = _flat(ctx.live_text.get(doc_id, ""))
+    new = list(
+        dict.fromkeys(
+            m.group(0).strip()
+            for m in _MEASURED_FACT.finditer(body)
+            if _flat(m.group(0)) not in live
+        )
+    )
+    if not new:
+        return []
+    listed = ", ".join(repr(n) for n in new[:_MAX_LISTED])
+    more = f" and {len(new) - _MAX_LISTED} more" if len(new) > _MAX_LISTED else ""
+    return [
+        _warn(
+            "facts_need_evidence",
+            f"New factual details ({listed}{more}) can't be verified by these checks. "
+            "Confirm each against a source before approving.",
+        )
+    ]
+
+
 def check_revision(
     markdown: str, *, editing: str | None, ctx: CheckContext
 ) -> tuple[CheckReport, Document | None]:
@@ -241,5 +344,7 @@ def check_revision(
         *_front_matter_findings(meta),
         *_text_findings(normalise(body), doc.doc_id, doc.type),
         *_coverage_findings(doc, meta, editing, ctx),
+        *_image_findings(markdown, ctx),
+        *_evidence_findings(normalise(body), doc.doc_id, ctx),
     ]
     return CheckReport(findings=tuple(findings)), doc

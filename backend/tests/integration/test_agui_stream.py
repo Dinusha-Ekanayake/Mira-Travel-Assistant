@@ -196,7 +196,10 @@ def test_internal_errors_are_not_exposed(
     monkeypatch.setattr(quoting, "price_tour", boom)
     client = TestClient(create_app(_settings(), llm=FakeLLM({"router": _router}), store=store))
     events = _run(client, f"t-{uuid.uuid4().hex}", [{"id": "u1", "role": "user", "content": QUICK}])
-    assert [e for e in events if e["type"] == "RUN_ERROR"]
+    # The failure inside the node becomes the public error card, not a broken stream.
+    assert not [e for e in events if e["type"] == "RUN_ERROR"]
+    status = [c for c in _components(events) if c["component"] == "StatusMessage"]
+    assert [s["tone"] for s in status] == ["error"]
     assert "Hotels!" not in json.dumps(events)
     assert "secret" not in json.dumps(events)
 

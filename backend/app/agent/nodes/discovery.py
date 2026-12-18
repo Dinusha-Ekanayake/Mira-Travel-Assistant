@@ -14,11 +14,13 @@ from langchain_core.runnables import RunnableConfig
 
 from app.agent.dates import describe_date
 from app.agent.deps import GraphDeps
+from app.agent.jev import JevCandidate, sanitize_preferences
 from app.agent.nodes.common import get_trip, opening, say, show
-from app.agent.planner import rank_tours, tour_days
+from app.agent.planner import Ranking, expand_destinations, rank_tours, tour_days
 from app.agent.state import MiraState
 from app.agent.trip import MissingField, TripDetails, TripUpdate, merge_trip, next_missing
-from app.content.models import Document
+from app.content.models import DocType, Document
+from app.observability.tracing import get_tracing
 from app.ui.catalog import Accent, Action, EventAction, TourCard, TravellerPicker
 
 _ACCENTS: tuple[Accent, ...] = ("teal", "leaf", "sky", "sun", "coral")
@@ -89,6 +91,46 @@ def _fallback_tours(deps: GraphDeps, trip: TripDetails) -> list[Document]:
     return picked[:3]
 
 
+async def _jev_choice(deps: GraphDeps, trip: TripDetails, ranking: Ranking) -> str | None:
+    """Ask Jev to break a tie between eligible tours; None keeps the normal choices.
+
+    Only when Jev is enabled, there are at least two eligible published tours and no
+    firm match, and the traveller gave something Jev can judge on. The answer is used
+    only if it names one of those tours.
+    """
+    if deps.jev is None or ranking.firm_choice is not None or len(ranking.suggestions) < 2:
+        return None
+    public = deps.catalogue.public_documents(DocType.TOUR)
+    known = frozenset(d for doc in public for d in doc.destinations)
+    preferences = sanitize_preferences(
+        destinations=expand_destinations(trip.destinations),
+        known_destinations=known,
+        duration_days=trip.duration_days,
+        trip_type=trip.trip_type,
+        traveller_type=trip.traveller_type,
+        adults=trip.adults,
+        children=len(trip.child_ages or ()),
+    )
+    if not preferences.informative:
+        return None
+    docs = [deps.catalogue.public_document(s.tour_id) for s in ranking.suggestions]
+    candidates = [JevCandidate.from_document(d) for d in docs if d is not None]
+    with get_tracing().span(
+        "jev", kind="tool", input={"candidates": [c.tour_id for c in candidates]}
+    ) as span:
+        decision = await deps.jev.choose(preferences, candidates)
+        span.update(
+            output={
+                "outcome": decision.outcome,
+                "choice": decision.choice,
+                "latency_ms": decision.latency_ms,
+            }
+        )
+    if decision.outcome == "chosen" and decision.choice in {c.tour_id for c in candidates}:
+        return decision.choice
+    return None
+
+
 def make_discovery(deps: GraphDeps) -> Any:
     async def discovery(state: MiraState, config: RunnableConfig) -> dict[str, Any]:
         trip = get_trip(state)
@@ -106,9 +148,10 @@ def make_discovery(deps: GraphDeps) -> Any:
                 destinations=trip.destinations,
                 duration_days=trip.duration_days,
             )
-            firm = (
-                deps.catalogue.public_document(ranking.firm_choice) if ranking.firm_choice else None
-            )
+            firm_id = ranking.firm_choice
+            if firm_id is None and turn.get("intent") != "greeting":
+                firm_id = await _jev_choice(deps, trip, ranking)
+            firm = deps.catalogue.public_document(firm_id) if firm_id else None
             if firm is not None:
                 # Merged like any other update, so the trip type follows the tour.
                 chosen = merge_trip(

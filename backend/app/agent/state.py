@@ -46,3 +46,6 @@ class MiraState(InputState, total=False):
     # Id of the traveller message whose quote or enquiry was saved. A retried turn
     # (same message, the run failed after the save) re-shows instead of saving again.
     effects_human_id: str | None
+    # The input of a turn that failed with an unexpected error, for the "retry" action
+    # (cleared by the next turn that finishes).
+    failed_turn: dict[str, Any] | None

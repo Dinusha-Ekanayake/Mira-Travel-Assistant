@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,6 +31,7 @@ class TurnResult:
     errors: list[str]
     event_types: list[str]
     wire: str  # the serialised event stream, for leak checks
+    latency_ms: float = 0.0  # request sent to the last streamed event, as a browser waits
 
 
 @dataclass
@@ -146,7 +148,9 @@ class Driver:
                     thread, history = f"eval-{uuid.uuid4().hex}", []
                 content, label = _user_content(turn, last_quote)
                 history.append({"id": f"u{index}", "role": "user", "content": content})
+                started = time.perf_counter()
                 events = self._post(thread, visitor, history)
+                latency_ms = (time.perf_counter() - started) * 1000
                 text, components, errors = _parse(events)
                 for c in components:
                     if c.get("component") == "PriceBreakdown":
@@ -161,6 +165,7 @@ class Driver:
                         errors=errors,
                         event_types=[e["type"] for e in events],
                         wire=json.dumps(events, ensure_ascii=False),
+                        latency_ms=latency_ms,
                     )
                 )
         except Exception as exc:  # recorded as a failed run, never hidden

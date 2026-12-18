@@ -125,3 +125,13 @@ def test_surface_rules() -> None:
         build_surface("Bad Id", EXAMPLES[:1])
     with pytest.raises(ValidationError):
         EventAction(name="delete_everything")  # type: ignore[arg-type]
+
+
+def test_every_catalogue_action_is_one_the_agent_handles() -> None:
+    """No dead names: each action is emitted by a card and understood by intake."""
+    from typing import get_args
+
+    names = set(get_args(EventAction.model_fields["name"].annotation))
+    assert names == {"select_tour", "submit_party", "book_quote", "retry", "send_enquiry"}
+    with pytest.raises(ValidationError):
+        EventAction(name="request_quote")  # type: ignore[arg-type]

@@ -18,6 +18,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.agent.agui import PublicMiraAgent
 from app.agent.deps import GraphDeps
 from app.agent.graph import build_graph
+from app.agent.jev import build_jev
 from app.agent.runtime import configure_visitors
 from app.api.middleware import (
     RequestLimitsMiddleware,
@@ -126,6 +127,7 @@ def build_deps(
         store=store or InMemoryQuoteStore(),
         pricing_settings=pricing_settings,
         visitors=visitors or InMemoryVisitorStore(),
+        jev=build_jev(settings),
     )
 
 
