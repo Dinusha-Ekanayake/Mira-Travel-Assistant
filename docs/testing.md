@@ -1,19 +1,20 @@
 # Testing
 
-Mira is tested at four levels. The first two run on every push in CI and never call a
-model, so they are fast, deterministic and free.
+Mira is tested at four levels. The first two run in CI and never call a model, so they
+are fast, deterministic and free. The web app also has 32 unit tests, which run in CI
+beside them.
 
 | Level | Tool | What it covers | Model calls |
 |---|---|---|---|
 | Unit | pytest, Hypothesis | Pricing rules and golden quotes, rate parsing, dates, security, studio checks, UI catalogue, tracing privacy | None |
 | Integration | pytest | AG-UI streaming, API security, content catalogue, MCP server, returning visitors, PostgreSQL stores | None (scripted fake) |
 | Browser | Playwright, axe-core | Chat, A2UI round trip, booking and staff journeys, consent, studio, resilience, WCAG 2.2 AA | Yes |
-| Evaluation | `app.evals` | 92 behavioural cases with code checks and a judge model | Yes |
+| Evaluation | `app.evals` | 96 cases with code checks and a judge model | Yes |
 
 ## Everyday checks
 
 ```bash
-make check      # everything CI runs
+make check      # backend lint, format, types and tests, then web lint, types and build
 make test       # backend tests with a coverage report
 ```
 
@@ -27,11 +28,16 @@ uv run mypy app                # strict type checks
 uv run pytest -q               # 796 tests
 
 cd ../web
+npm run tokens                 # brand CSS from the dataset's brand pack (dev and build also run it)
 npm run lint
 npm run typecheck              # generates Next.js route types, then runs tsc
 npm test                       # 32 unit tests, including the catalogue contract
 npm run build
 ```
+
+`make check` does not run the web unit tests or build the Docker images, both of which CI
+does, so run `npm test` yourself after a web change. The exact CI steps are listed in
+[CONTRIBUTING.md](../CONTRIBUTING.md#checks).
 
 ## Test layout
 
@@ -39,8 +45,10 @@ npm run build
 backend/tests/
   unit/          577 tests, no I/O beyond the bundled dataset
   integration/   219 tests: API, agent stream, guardrails, MCP, PostgreSQL, eval runner
-  support/       scripted fake model and workbook helpers
-  fixtures/      dataset manifest (file hashes) for integrity checks
+  support/       scripted fake model, fake Jev, AG-UI chat driver and workbook helpers
+  fixtures/      dataset manifest (file hashes), an old schema for upgrade tests and the
+                 UI catalogue contract shared with the web tests
+web/tests/       32 unit tests (node:test), including the catalogue contract
 web/e2e/         Playwright journeys, run on desktop and mobile viewports
 ```
 
@@ -51,12 +59,17 @@ web/e2e/         Playwright journeys, run on desktop and mobile viewports
 ## PostgreSQL tests
 
 The PostgreSQL integration tests exercise the real database stores: quotes, checkout (including concurrent payments), staff sessions, the content studio and schema upgrades. They use the same pool settings as
-the running app and are skipped unless a database is given:
+the running app and are skipped unless a database is given. They write rows, so use a
+separate database rather than the one the app uses:
 
 ```bash
 docker compose up -d app-db
-MIRA_TEST_DATABASE_URL=postgresql://mira:<MIRA_DB_PASSWORD>@127.0.0.1:5433/mira uv run pytest -q
+docker compose exec app-db createdb -U mira mira_test    # once
+cd backend
+MIRA_TEST_DATABASE_URL=postgresql://mira:<MIRA_DB_PASSWORD>@127.0.0.1:5433/mira_test uv run pytest -q
 ```
+
+`<MIRA_DB_PASSWORD>` is the value `bootstrap_env.py` wrote to `.env`.
 
 CI runs them against a PostgreSQL 17 service container.
 
@@ -67,11 +80,13 @@ The journeys drive the real agent, so both servers and a model key are needed:
 ```bash
 make api        # terminal 1
 make web        # terminal 2
-cd web && npx playwright install chromium   # once
+(cd web && npx playwright install chromium)   # once
 make e2e
 ```
 
-Staff journeys sign in with the passwords in `.env`. Failures keep a trace and screenshot in
+`playwright.config.ts` loads the root `.env`, so the staff journeys sign in with the
+generated passwords. They are skipped when `MIRA_AGENT_PASSWORD` is not set. Set
+`MIRA_WEB_URL` to test a web app that is not on `http://127.0.0.1:3100`. Failures keep a trace and screenshot in
 `web/test-results/`. In GitHub Actions, the `End-to-end` workflow runs them on demand once
 `OPENROUTER_API_KEY` is stored as a repository secret.
 
@@ -146,3 +161,6 @@ eval service.
 - Never modify the dataset. Read it through the shared fixtures.
 - Pair every design decision with a regression test and name it in
   [decisions.md](decisions.md).
+
+The full conventions, including how to add an evaluation case and which counts to update,
+are in [CONTRIBUTING.md](../CONTRIBUTING.md#writing-tests).
