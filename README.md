@@ -162,7 +162,9 @@ backend/        FastAPI API, LangGraph agent, pricing engine, MCP server, evalua
   tests/        unit and integration tests (pytest)
 web/            Next.js traveller chat and staff console
   e2e/          Playwright browser journeys and accessibility checks
-docs/           plan, decisions, architecture, configuration, testing, deployment, devlog
+docs/           architecture, API, configuration, user guide, testing, deployment, operations,
+                troubleshooting, plan, decisions, worked quotes, devlog
+config/         example pricing overrides for the demo-only evaluation run
 evals/          evaluation cases, frozen judge rubric and model tariff
 infra/          self-hosted Langfuse stack
 scripts/        local secret bootstrap
@@ -172,8 +174,9 @@ GenAI-Intern-Take-Home-Assignment/   the supplied dataset (never modified)
 ## Testing and evaluation
 
 ```bash
-make check     # everything CI runs: lint, formatting, strict types, tests, web build
+make check     # lint, formatting, strict types, backend tests and the web build
 make test      # backend tests with a coverage report
+cd web && npm test   # web unit tests, which make check does not run
 ```
 
 - **796 backend tests** (577 unit, 219 integration) and **32 web unit tests**, including a
@@ -196,12 +199,13 @@ Details are in [docs/testing.md](docs/testing.md).
 
 ## Continuous integration
 
-Every push and pull request runs [`ci.yml`](.github/workflows/ci.yml):
+Every pull request, and every push to `feat/foundation` or `main`, runs
+[`ci.yml`](.github/workflows/ci.yml):
 
 | Job | Checks |
 |---|---|
 | Backend | Ruff lint and format, strict mypy, pytest with coverage against PostgreSQL 17 |
-| Web | ESLint, TypeScript, production build |
+| Web | Brand tokens, ESLint, TypeScript, unit tests (including the catalogue contract), production build |
 | Docker | Builds the API and web images |
 
 Browser journeys call the model and spend credit, so [`e2e.yml`](.github/workflows/e2e.yml)
@@ -212,10 +216,16 @@ Dependabot keeps Python, npm, Actions and Docker dependencies current.
 
 | Document | Contents |
 |---|---|
+| [User guide](docs/user-guide.md) | Using the traveller chat, the staff console and the content studio |
 | [Architecture](docs/architecture.md) | Components, request flow, agent graph, data and trust boundaries |
+| [API reference](docs/api.md) | HTTP routes, the AG-UI agent stream, the web server routes and the MCP tools |
 | [Configuration](docs/configuration.md) | Every environment variable and its default |
 | [Testing](docs/testing.md) | Test layout, running checks, PostgreSQL and browser tests, evaluation |
 | [Deployment](docs/deployment.md) | Docker Compose, production settings and hardening checklist |
+| [Operations](docs/operations.md) | Health checks, logs, backups, secret rotation, upgrades and scaling |
+| [Troubleshooting](docs/troubleshooting.md) | Common errors, what causes them and how to fix them |
+| [Contributing](CONTRIBUTING.md) | Development setup, CI checks, branches, tests and adding evaluation cases |
+| [Backend](backend/README.md) and [web](web/README.md) | How each half is run, checked and laid out |
 | [Build plan](docs/plan.md) | Scope, stages and acceptance criteria |
 | [Decisions](docs/decisions.md) | Design decisions and trade-offs, each tied to a regression test |
 | [Worked quotes](docs/worked-quotes.md) | Hand calculations that check the pricing engine |
