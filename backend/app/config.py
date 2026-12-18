@@ -66,6 +66,18 @@ class Settings(BaseSettings):
     # and falls back to model_default if that call fails.
     model_complex_route: Literal["default", "strong"] = "default"
 
+    # Optional Jev judgment over MCP (plan section 7). Off unless enabled and given a URL;
+    # startup never needs it. It only breaks ties between eligible published tours.
+    jev_enabled: bool = False
+    jev_url: str | None = None
+    jev_tool: str = Field(default="decide", min_length=1, max_length=64)
+    jev_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
+
+    @field_validator("jev_url", mode="before")
+    @classmethod
+    def _blank_jev_url_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
     # Durable conversation state. Unset: in-process MemorySaver (tests, local dev).
     database_url: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("MIRA_DATABASE_URL")

@@ -27,6 +27,25 @@ ranked by code and handed to a specialist.
 Model ids use OpenRouter naming. For the Anthropic API, use names such as
 `claude-sonnet-5-5`.
 
+## Jev (optional, off by default)
+
+Jev is a bounded judgment model reached over MCP. When it is enabled, Mira asks it to
+break a tie only when the normal matcher finds two or more eligible published tours and
+no clear winner. The request holds sanitized preferences (known destination ids, length,
+trip and traveller type, party counts) and public tour summaries, never names, contact
+details, dates or the traveller's own words. The answer must be one of the candidate
+tour ids or `abstain`; a timeout, an error, an abstention or any other answer leaves the
+normal matcher's choices in place. Jev never sets a price or publishes anything. Startup
+does not need any of these settings. Check the endpoint's handshake and data-handling
+terms before enabling it.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MIRA_JEV_ENABLED` | `false` | Turn the Jev tie-breaker on. Without `MIRA_JEV_URL` it stays off. |
+| `MIRA_JEV_URL` | none | Streamable HTTP address of the Jev MCP server. |
+| `MIRA_JEV_TOOL` | `decide` | Name of the MCP tool to call. |
+| `MIRA_JEV_TIMEOUT_SECONDS` | `3` | Whole-call timeout, connection included (up to 30). |
+
 ## Application
 
 | Variable | Default | Purpose |
