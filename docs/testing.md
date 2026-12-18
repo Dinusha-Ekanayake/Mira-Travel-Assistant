@@ -8,7 +8,7 @@ model, so they are fast, deterministic and free.
 | Unit | pytest, Hypothesis | Pricing rules and golden quotes, rate parsing, dates, security, studio checks, UI catalogue, tracing privacy | None |
 | Integration | pytest | AG-UI streaming, API security, content catalogue, MCP server, returning visitors, PostgreSQL stores | None (scripted fake) |
 | Browser | Playwright, axe-core | Chat, A2UI round trip, booking and staff journeys, consent, studio, resilience, WCAG 2.2 AA | Yes |
-| Evaluation | `app.evals` | 88 behavioural cases with code checks and a judge model | Yes |
+| Evaluation | `app.evals` | 92 behavioural cases with code checks and a judge model | Yes |
 
 ## Everyday checks
 
@@ -24,7 +24,7 @@ cd backend
 uv run ruff check .            # lint
 uv run ruff format --check .   # formatting
 uv run mypy app                # strict type checks
-uv run pytest -q               # 704 tests
+uv run pytest -q               # 736 tests
 
 cd ../web
 npm run lint
@@ -36,8 +36,8 @@ npm run build
 
 ```text
 backend/tests/
-  unit/          510 tests, no I/O beyond the bundled dataset
-  integration/   194 tests: API, agent stream, guardrails, MCP, PostgreSQL
+  unit/          540 tests, no I/O beyond the bundled dataset
+  integration/   196 tests: API, agent stream, guardrails, MCP, PostgreSQL, eval runner
   support/       scripted fake model and workbook helpers
   fixtures/      dataset manifest (file hashes) for integrity checks
 web/e2e/         Playwright journeys, run on desktop and mobile viewports
@@ -76,24 +76,68 @@ Staff journeys sign in with the passwords in `.env`. Failures keep a trace and s
 
 ## Evaluation suite
 
-The suite has 88 cases: the 17 supplied cases, unchanged, plus 71 added. Fifty are
-conversations played through the real agent, 33 are backed by pytest tests, 2 by browser
-tests, and 3 are planned. Prices, hand-offs, citations and leaks are checked in code. A
-judge model scores only behaviour, against the frozen [rubric](../evals/rubric.md).
+The suite has 92 cases: the 17 supplied cases, unchanged, plus 75 added. Fifty-one are
+conversations played through the real agent (one of them, `DEMO-DAY-MARGIN-25`, runs only
+with demo pricing overrides), 36 are backed by pytest tests, 2 by browser tests, and 3 are
+planned. Prices, hand-offs, citations and leaks are checked in code. A judge model scores
+only behaviour, against the frozen [rubric](../evals/rubric.md).
 
 ```bash
 cd backend
 uv run python -m app.evals run                          # full suite, 3 runs per chat case
 uv run python -m app.evals run --no-judge --runs 1      # quick and cheaper
 uv run python -m app.evals run --cases S02,S13 --runs 1
+uv run python -m app.evals run --case S02 --case S13    # the same, one id per flag
 uv run python -m app.evals run --requirement R5 --no-judge
+uv run python -m app.evals run --tags pricing --no-judge   # a tag or a category
 uv run python -m app.evals labels reports/eval-*.json   # sheet for human labels
 uv run python -m app.evals calibrate evals/labels.jsonl reports/eval-*.json
 ```
 
+`labels` adds the judged runs of every report given to `evals/labels.jsonl`. `calibrate`
+counts only label rows taken from the reports given (all rows when none are given).
+
+In Docker, `make eval EVAL_ARGS="--runs 1 --no-judge"` runs the same command and passes the
+host's commit and working-tree state into the container (`MIRA_GIT_COMMIT`,
+`MIRA_GIT_CLEAN`), since the image has no `.git`.
+
 Reports are written to `reports/`, with pass rates per requirement, repeat stability, quote
-accuracy, invented-price and hand-off metrics, and spend per route from metered tokens.
-Infrastructure errors are counted separately from failures.
+accuracy, invented-price and hand-off metrics, spend per route from metered tokens, and
+end-to-end latency: p50 and p95 per turn, overall and for the quick-booker cases
+(`DISC-QUICK-COMPLETE`, `S02`), with a check that the p95 quick-booker conversation
+finishes in under one minute. Infrastructure errors are counted separately from failures.
+
+### Model routing comparison
+
+`--model-default`, `--model-fast` and `--model-strong` replace the model on that route for
+one run. The overrides are printed and recorded in the report's metadata, so a candidate
+report can be set beside a baseline report:
+
+```bash
+uv run python -m app.evals run --tags discovery,pricing --model-fast <candidate model id>
+```
+
+`ROUTE-SIMPLE` and `ROUTE-COMPLEX` stay planned until such real runs are made.
+
+### Live pricing-rule demo
+
+`--pricing-overrides <yaml>` runs in the isolated demo environment (`MIRA_ENV=demo`) with a
+partial override of the workbook's Settings tab. The file is validated before anything
+runs. [`config/pricing_overrides.example.yaml`](../config/pricing_overrides.example.yaml)
+sets a 25% day-tour margin, under which S02 costs $295 instead of $315:
+
+```bash
+uv run python -m app.evals run --case DEMO-DAY-MARGIN-25 --runs 1 --no-judge \
+  --pricing-overrides config/pricing_overrides.example.yaml
+docker compose run --rm eval --tags pricing --case DEMO-DAY-MARGIN-25 \
+  --pricing-overrides config/pricing_overrides.example.yaml
+```
+
+`DEMO-DAY-MARGIN-25` runs only when exactly those overrides are active, so a baseline run
+lists it as skipped. Under overrides, conversations that expect a baseline workbook price
+(such as S02) are skipped and listed in the report rather than shown as failures. Rerun
+the baseline S02 without overrides afterwards. Compose mounts `./config` read-only into the
+eval service.
 
 ## Writing tests
 
