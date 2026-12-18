@@ -16,10 +16,14 @@ affected commit.
   are built by the backend, so a prompt injection cannot put an invented price on screen.
 - **Untrusted content is data.** Hidden comments and text addressed to the assistant are
   removed from pages before indexing, and studio checks block prices and absolute claims.
-- **Personal data stays out of traces.** Spans record ids, rate cells and timing only.
+- **Personal data stays out of traces.** Spans record ids, rate cells, counts, flags and
+  timing, not traveller text, and every value is redacted again before export.
 - **Secrets** are generated locally by `scripts/bootstrap_env.py`, kept in a gitignored
   `.env`, and `MIRA_ENV=prod` refuses to start with development defaults.
 - **Payments are simulated.** No card data is collected.
 
 See [docs/architecture.md](docs/architecture.md#trust-boundaries) for the full list of
 boundaries and controls.
+Rate limits and request size caps are listed in
+[docs/api.md](docs/api.md#rate-limits-and-size-caps), and rotating secrets is covered in
+[docs/operations.md](docs/operations.md#rotating-secrets).
