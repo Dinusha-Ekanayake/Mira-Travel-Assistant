@@ -78,4 +78,6 @@ and `main`, and on demand:
 `.github/workflows/e2e.yml` (`End-to-end`) runs the Playwright journeys on demand only,
 because they call the model. It needs `OPENROUTER_API_KEY` as a repository secret.
 Dependabot opens weekly grouped updates for Python and npm, and monthly updates for
-Actions and Docker base images.
+Actions and Docker base images. The groups carry minor and patch releases only, and the
+images stay on Python 3.12 and Node 22, so major upgrades are done by hand
+(see [`.github/dependabot.yml`](../.github/dependabot.yml)).
