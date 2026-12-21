@@ -1,5 +1,7 @@
 version: 2
 updates:
+  # Minor and patch releases arrive together in one weekly pull request. Major
+  # releases change APIs, so they are upgraded by hand with the code that needs them.
   - package-ecosystem: uv
     directory: /backend
     schedule:
@@ -7,6 +9,10 @@ updates:
     groups:
       python:
         patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /web
     schedule:
@@ -14,11 +20,24 @@ updates:
     groups:
       web:
         patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # The A2UI core is pinned to the version the CopilotKit renderer is built
+      # against. Its 0.x minor releases break the wire format, so it moves only
+      # together with CopilotKit and the catalogue contract test.
+      - dependency-name: "@a2ui/web_core"
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+  # Base images stay on Python 3.12 and Node 22 LTS, which the code and CI are
+  # tested on. Only patch releases of those images are proposed.
   - package-ecosystem: docker
     directories: [/backend, /web]
     schedule:
       interval: monthly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
