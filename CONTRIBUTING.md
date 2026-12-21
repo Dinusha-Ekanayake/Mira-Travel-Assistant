@@ -174,7 +174,10 @@ dataset.
   - record any design decision in [docs/decisions.md](docs/decisions.md) with the test
     that guards it.
 - Dependabot opens pull requests weekly for Python (uv) and npm, and monthly for GitHub
-  Actions and Docker. Merge one only when CI is green.
+  Actions and Docker. The Python and npm groups carry minor and patch releases only, and
+  base images get patch releases only. Major releases, the pinned `@a2ui/web_core` and new
+  Python or Node image lines are upgraded by hand, in a pull request that also changes the
+  code they need. Merge a Dependabot pull request only when CI is green.
 
 ## Writing tests
 
