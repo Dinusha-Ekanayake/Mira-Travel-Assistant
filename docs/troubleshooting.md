@@ -183,7 +183,7 @@ Point it at the Next.js routes in [api.md](api.md#web-server-routes) instead.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| The chat page fails to load; the web log shows `MIRA_SESSION_SECRET is not configured` | The web server needs `MIRA_SESSION_SECRET` (at least 16 characters) to sign the visitor cookie. | Run `scripts/bootstrap_env.py`. `npm run dev` loads the root `.env`; for `next start` or a container, pass the variable yourself. |
+| The chat page fails to load; the web log shows `MIRA_SESSION_SECRET is not configured` | The web server needs `MIRA_SESSION_SECRET` (at least 16 characters) to sign the visitor cookie. | Run `scripts/bootstrap_env.py`. `npm run dev` and `npm run start` load the root `.env`; in a container, pass the variable yourself. |
 | Every chat message shows "Mira lost the connection ..."; the staff page shows `forbidden` | `403` from the API: the web server's `MIRA_INTERNAL_TOKEN` differs from the API's, or is missing. | Give both processes the same token, then restart both. |
 | Staff page: "The staff service is not reachable right now." or "Something went wrong."; checkout says "We couldn't confirm the result" | The web server cannot reach `MIRA_API_URL` (`503`), or the API took longer than `MIRA_API_TIMEOUT_MS` (`504`). | Start the API. Check `MIRA_API_URL` (`http://127.0.0.1:8123` locally, `http://api:8123` in Compose). |
 | Rate limits hit a whole office at once | Without a trusted proxy the web server sends no client address, so limits fall back to per visitor. With `MIRA_TRUST_PROXY=true` and no proxy appending `X-Forwarded-For`, addresses are unreliable. | Set `MIRA_TRUST_PROXY=true` only behind a proxy that appends `X-Forwarded-For`. |
