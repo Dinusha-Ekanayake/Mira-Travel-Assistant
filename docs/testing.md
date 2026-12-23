@@ -25,13 +25,13 @@ cd backend
 uv run ruff check .            # lint
 uv run ruff format --check .   # formatting
 uv run mypy app                # strict type checks
-uv run pytest -q               # 809 tests
+uv run pytest -q               # 817 tests
 
 cd ../web
 npm run tokens                 # brand CSS from the dataset's brand pack (dev and build also run it)
 npm run lint
 npm run typecheck              # generates Next.js route types, then runs tsc
-npm test                       # 32 unit tests, including the catalogue contract
+npm test                       # 34 unit tests, including the catalogue contract
 npm run build
 ```
 
@@ -43,8 +43,8 @@ does, so run `npm test` yourself after a web change. The exact CI steps are list
 
 ```text
 backend/tests/
-  unit/          589 tests, no I/O beyond the bundled dataset
-  integration/   220 tests: API, agent stream, guardrails, MCP, PostgreSQL, eval runner
+  unit/          595 tests, no I/O beyond the bundled dataset
+  integration/   222 tests: API, agent stream, guardrails, MCP, PostgreSQL, eval runner
   support/       scripted fake model, fake Jev, AG-UI chat driver and workbook helpers
   fixtures/      dataset manifest (file hashes), an old schema for upgrade tests and the
                  UI catalogue contract shared with the web tests

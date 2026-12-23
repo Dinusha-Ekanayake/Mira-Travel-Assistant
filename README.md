@@ -179,7 +179,7 @@ make test      # backend tests with a coverage report
 cd web && npm test   # web unit tests, which make check does not run
 ```
 
-- **809 backend tests** (589 unit, 220 integration) and **32 web unit tests**, including a
+- **817 backend tests** (595 unit, 222 integration) and **34 web unit tests**, including a
   check that the backend and browser card catalogues agree. Tests never call a model: the agent
   runs against a scripted fake, so results are deterministic and free.
 - **PostgreSQL tests** run when `MIRA_TEST_DATABASE_URL` is set, as they are in CI.
