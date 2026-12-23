@@ -256,6 +256,17 @@ class PgQuoteStore:
             ).fetchone()
         return str(row["enquiry_id"]) if row else None
 
+    async def open_enquiry_ids(self, quote_id: str, *, reason: str) -> list[str]:
+        async with self._pool.connection() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT enquiry_id FROM enquiries WHERE quote_id = %s AND reason = %s "
+                    "AND status NOT IN ('won', 'lost') ORDER BY created_at",
+                    (quote_id, reason),
+                )
+            ).fetchall()
+        return [str(row["enquiry_id"]) for row in rows]
+
     async def add_note(self, enquiry_id: str, *, author: str, body: str) -> SavedEnquiry | None:
         async with self._pool.connection() as conn, conn.transaction():
             exists = await (

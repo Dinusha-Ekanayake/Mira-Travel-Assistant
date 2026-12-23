@@ -73,3 +73,36 @@ def test_quote_round_trip_with_enquiry_and_staff_workflow(rate_book: RateBook, t
         assert await store.add_note("E-NOPE000000", author="agent", body="x") is None
 
     asyncio.run(_with_store(scenario))
+
+
+def test_open_enquiry_ids_skip_closed_and_other_reasons(rate_book: RateBook, today: date) -> None:
+    quote = price_tour(
+        rate_book,
+        QuoteRequest(tour_id="T01", start_date=date(2027, 1, 10), party=Party(adults=2)),
+        today=today,
+    )
+    assert isinstance(quote, StaffQuote)
+
+    async def scenario(store: PgQuoteStore) -> None:
+        saved = await store.save_quote(thread_ref="s-owner", quote=quote, trace_id=None)
+
+        async def flag(reason: str) -> str:
+            enquiry = await store.save_enquiry(
+                thread_ref="s-owner",
+                kind="booking_help",
+                reason=reason,
+                staff_flag=True,
+                summary={},
+                trace_id=None,
+                quote_id=saved.quote_id,
+            )
+            return enquiry.enquiry_id
+
+        first = await flag("booking_failed_after_payment")
+        second = await flag("booking_failed_after_payment")
+        await flag("revalidation:expired_rate")
+        await store.set_status(second, "won", actor="system")
+        found = await store.open_enquiry_ids(saved.quote_id, reason="booking_failed_after_payment")
+        assert found == [first]
+
+    asyncio.run(_with_store(scenario))

@@ -115,6 +115,9 @@ class JournalingStore:
     async def quote_enquiry_id(self, quote_id: str) -> str | None:
         return await self.inner.quote_enquiry_id(quote_id)
 
+    async def open_enquiry_ids(self, quote_id: str, *, reason: str) -> list[str]:
+        return await self.inner.open_enquiry_ids(quote_id, reason=reason)
+
     async def add_note(self, enquiry_id: str, *, author: str, body: str) -> SavedEnquiry | None:
         return await self.inner.add_note(enquiry_id, author=author, body=body)
 
