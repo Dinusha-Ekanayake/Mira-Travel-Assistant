@@ -25,7 +25,7 @@ cd backend
 uv run ruff check .            # lint
 uv run ruff format --check .   # formatting
 uv run mypy app                # strict type checks
-uv run pytest -q               # 796 tests
+uv run pytest -q               # 809 tests
 
 cd ../web
 npm run tokens                 # brand CSS from the dataset's brand pack (dev and build also run it)
@@ -43,8 +43,8 @@ does, so run `npm test` yourself after a web change. The exact CI steps are list
 
 ```text
 backend/tests/
-  unit/          577 tests, no I/O beyond the bundled dataset
-  integration/   219 tests: API, agent stream, guardrails, MCP, PostgreSQL, eval runner
+  unit/          589 tests, no I/O beyond the bundled dataset
+  integration/   220 tests: API, agent stream, guardrails, MCP, PostgreSQL, eval runner
   support/       scripted fake model, fake Jev, AG-UI chat driver and workbook helpers
   fixtures/      dataset manifest (file hashes), an old schema for upgrade tests and the
                  UI catalogue contract shared with the web tests

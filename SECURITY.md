@@ -20,7 +20,8 @@ affected commit.
   timing, not traveller text, and every value is redacted again before export.
 - **Secrets** are generated locally by `scripts/bootstrap_env.py`, kept in a gitignored
   `.env`, and `MIRA_ENV=prod` refuses to start with development defaults.
-- **Payments are simulated.** No card data is collected.
+- **Payments are simulated.** No card data is collected. Card details typed into the chat by mistake are masked as the message arrives, before
+  anything is saved or sent to the model.
 
 See [docs/architecture.md](docs/architecture.md#trust-boundaries) for the full list of
 boundaries and controls.
