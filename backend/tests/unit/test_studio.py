@@ -321,3 +321,22 @@ def test_facts_already_on_the_live_page_need_no_new_evidence(studio: StudioServi
     assert "facts_need_evidence" not in _warnings(studio, live + "\nA new paragraph.\n", "T01")
     edited = live + "\nThe rock has 1,250 steps.\n"
     assert "'1,250 steps'" in _warnings(studio, edited, "T01").get("facts_need_evidence", "")
+
+
+@pytest.mark.parametrize("doc_id", ["T01", "T03"])
+def test_an_unchanged_shipped_tour_can_be_submitted(studio: StudioService, doc_id: str) -> None:
+    # The shipped files carry a teaser_price line that Mira never shows. Staff start
+    # from text without it, so an edit does not have to begin by deleting it.
+    live = run(studio.live_markdown(doc_id))
+    assert "teaser_price" not in live
+    draft = run(studio.create_draft(AGENT, live + "\nA new closing line.\n", doc_id=doc_id))
+    assert not draft.checks.blocked
+    submitted = run(studio.submit(AGENT, draft.revision_id))
+    assert submitted.status is RevisionStatus.IN_REVIEW
+
+
+def test_a_price_field_added_by_staff_is_still_blocked(studio: StudioService) -> None:
+    live = run(studio.live_markdown("T01"))
+    priced = live.replace("---\n", '---\nteaser_price: "From USD 99"\n', 1)
+    draft = run(studio.create_draft(AGENT, priced, doc_id="T01"))
+    assert "embedded_price" in {f.code for f in draft.checks.findings}
