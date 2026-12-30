@@ -16,13 +16,13 @@
   },
   "dependencies": {
     "@a2ui/web_core": "0.15.0",
-    "@ag-ui/client": "1.0.5",
-    "@copilotkit/a2ui-renderer": "^1.93.1",
-    "@copilotkit/react-core": "^1.93.1",
-    "@copilotkit/runtime": "^1.93.1",
-    "lucide-react": "^1.94.0",
+    "@ag-ui/client": "1.0.8",
+    "@copilotkit/a2ui-renderer": "^1.93.2",
+    "@copilotkit/react-core": "^1.93.2",
+    "@copilotkit/runtime": "^1.93.2",
+    "lucide-react": "^1.96.0",
     "motion": "^14.14.0",
-    "next": "^16.5.1",
+    "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "server-only": "^0.0.1",
@@ -37,7 +37,7 @@
     "@types/react-dom": "^19",
     "babel-plugin-react-compiler": "1.0.0",
     "eslint": "^9",
-    "eslint-config-next": "^16.5.1",
+    "eslint-config-next": "^16.5.3",
     "tailwindcss": "^4.3.5",
     "typescript": "^5"
   }
