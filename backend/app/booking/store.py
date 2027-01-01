@@ -93,6 +93,10 @@ class QuoteStore(Protocol):
 
     async def quote_enquiry_id(self, quote_id: str) -> str | None: ...
 
+    async def open_enquiry_ids(self, quote_id: str, *, reason: str) -> list[str]:
+        """Ids of the enquiries for this quote with this reason that are not won or lost."""
+        ...
+
     async def add_note(self, enquiry_id: str, *, author: str, body: str) -> SavedEnquiry | None: ...
 
     async def set_status(
@@ -201,6 +205,14 @@ class InMemoryQuoteStore:
             ),
             None,
         )
+
+    async def open_enquiry_ids(self, quote_id: str, *, reason: str) -> list[str]:
+        rows = sorted(self.enquiries.values(), key=lambda e: e.created_at)
+        return [
+            e.enquiry_id
+            for e in rows
+            if e.quote_id == quote_id and e.reason == reason and e.status not in ("won", "lost")
+        ]
 
     async def add_note(self, enquiry_id: str, *, author: str, body: str) -> SavedEnquiry | None:
         current = self.enquiries.get(enquiry_id)

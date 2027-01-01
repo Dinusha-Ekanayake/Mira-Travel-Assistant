@@ -28,6 +28,10 @@ updates:
       # against. Its 0.x minor releases break the wire format, so it moves only
       # together with CopilotKit and the catalogue contract test.
       - dependency-name: "@a2ui/web_core"
+      # The AG-UI client must be the exact version CopilotKit is built against, or two
+      # copies are installed and their agent types no longer match. It moves only
+      # together with CopilotKit (web/tests/dependency-pins.test.ts checks this).
+      - dependency-name: "@ag-ui/client"
   - package-ecosystem: github-actions
     directory: /
     schedule:

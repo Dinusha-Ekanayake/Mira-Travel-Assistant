@@ -290,3 +290,21 @@ def test_a_tour_withdrawn_after_quoting_is_not_charged(rate_book: RateBook) -> N
     assert not repo.rows
     reasons = [e.reason for e in store.enquiries.values() if e.staff_flag]
     assert reasons == ["revalidation:tour_withdrawn"]
+
+
+def test_a_successful_retry_closes_the_booking_failed_flag(rate_book: RateBook) -> None:
+    service, store, _, quote_id = _setup(rate_book)
+    key = _key()
+    assert _checkout(service, quote_id, "test-booking-fails", key).status == "booking_failed"
+    flag = next(e for e in store.enquiries.values() if e.reason == "booking_failed_after_payment")
+    assert flag.status == "new"
+    retry = _checkout(service, quote_id, "test-booking-fails", key)
+    assert retry.status == "confirmed"
+    closed = store.enquiries[flag.enquiry_id]
+    assert closed.status == "won"
+    assert len(closed.notes) == 1
+    assert retry.booking_ref is not None
+    assert retry.booking_ref in closed.notes[0].body
+    # A repeated request for the confirmed booking adds nothing more.
+    _checkout(service, quote_id, "test-booking-fails", key)
+    assert len(store.enquiries[flag.enquiry_id].notes) == 1

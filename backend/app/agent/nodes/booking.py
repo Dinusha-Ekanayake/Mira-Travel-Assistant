@@ -74,6 +74,23 @@ def make_booking(deps: GraphDeps) -> Any:
             return {"messages": messages, "last_question": None}
 
         public = saved.quote.traveller_view()
+        booked = (
+            await deps.bookings.confirmed_for_quote(saved.quote_id)
+            if deps.bookings is not None
+            else None
+        )
+        if booked is not None and booked.booking_ref:
+            # Paid and confirmed already: show the booking, not a second payment form.
+            messages.append(
+                await say(
+                    f"Your booking for {public.tour_name} is already confirmed. Your booking "
+                    f"reference is {booked.booking_ref}. If you'd like to change anything, ask "
+                    "me and I'll pass it to our team.",
+                    config,
+                )
+            )
+            return {"messages": messages, "last_quote_id": saved.quote_id, "last_question": None}
+
         pay_now = "the full amount" if public.payment_terms == "full" else "the deposit"
         messages.append(
             await say(

@@ -92,4 +92,26 @@ CONFLICT_RULES: tuple[ConflictRule, ...] = (
 # Front-matter fields that must never reach answers or cards.
 STRIPPED_FRONT_MATTER = {"teaser_price": ContentIssueCode.TEASER_PRICE_REMOVED}
 
+
+def strip_front_matter_fields(raw: str) -> str:
+    """Drop the ``STRIPPED_FRONT_MATTER`` lines from a page's front matter block.
+
+    Line based, so the rest of the page keeps its exact formatting. The content studio
+    starts every edit of a shipped page from this text, so a field that is never shown
+    (such as ``teaser_price``) does not block an otherwise unchanged draft.
+    """
+    lines = raw.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return raw
+    kept = [lines[0]]
+    for index, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            return "".join(kept + lines[index:])
+        key = line.split(":", 1)[0].strip()
+        if not line[:1].isspace() and key in STRIPPED_FRONT_MATTER:
+            continue
+        kept.append(line)
+    return raw  # unterminated front matter: leave it for the parser to report
+
+
 ANECDOTE_DOCS = {"P06"}

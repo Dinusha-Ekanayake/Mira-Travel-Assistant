@@ -53,7 +53,8 @@ def make_input_guard(deps: GraphDeps) -> Any:
             model_text = checked.masked
             if checked.card:
                 guard = "card"
-                # Keep the card number out of the stored conversation as well.
+                # The API masks card details before the run starts; this replaces the
+                # message again for any caller that reaches the graph another way.
                 update["messages"] = [HumanMessage(id=human.id, content=checked.masked)]
             elif checked.injection:
                 guard = "injection"

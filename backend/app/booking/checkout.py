@@ -211,6 +211,9 @@ UNAVAILABLE = (
 )
 
 
+BOOKING_FAILED_REASON = "booking_failed_after_payment"
+
+
 @dataclass(frozen=True)
 class CheckoutService:
     store: QuoteStore
@@ -342,7 +345,7 @@ class CheckoutService:
             await self.store.save_enquiry(
                 thread_ref=attempt.owner,
                 kind="booking_help",
-                reason="booking_failed_after_payment",
+                reason=BOOKING_FAILED_REASON,
                 staff_flag=True,
                 summary={
                     "checkout_id": attempt.checkout_id,
@@ -367,8 +370,23 @@ class CheckoutService:
         return self._confirmed(confirmed)
 
     async def _record_booking(self, attempt: CheckoutAttempt) -> None:
-        """Close the staff enquiry for this quote. Never fails the (already paid) booking."""
+        """Close the staff enquiries for this quote. Never fails the (already paid) booking.
+
+        The quote's enquiry becomes won. A "paid but booking failed" flag raised by an
+        earlier try is closed too, with a note, since the retry has now booked it.
+        """
         try:
+            failed_flags = await self.store.open_enquiry_ids(
+                attempt.quote_id, reason=BOOKING_FAILED_REASON
+            )
+            for flag_id in failed_flags:
+                await self.store.set_status(flag_id, "won", actor=SYSTEM_ACTOR)
+                await self.store.add_note(
+                    flag_id,
+                    author=SYSTEM_ACTOR,
+                    body=f"Resolved: the retry booked it as {attempt.booking_ref} "
+                    f"(checkout {attempt.checkout_id}). No action needed.",
+                )
             enquiry_id = await self.store.quote_enquiry_id(attempt.quote_id)
             if enquiry_id is None:
                 return

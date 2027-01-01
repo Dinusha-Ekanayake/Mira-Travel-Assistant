@@ -24,6 +24,7 @@ from pathlib import Path
 
 from app.content.catalogue import Catalogue, load_base_documents
 from app.content.consistency import duration_conflicts, duration_issues
+from app.content.curation import strip_front_matter_fields
 from app.content.models import ContentIssue, DocType, Document
 from app.content.parser import ContentIssueLog, ContentParseError, parse_text
 from app.rates.models import RateBook
@@ -115,7 +116,10 @@ class StudioService:
         self._base_docs = {d.doc_id: d for d in base_docs}
         self._base_issues = base_issues
         self._base_markdown = {
-            d.doc_id: (content_root / d.source_path).read_text(encoding="utf-8") for d in base_docs
+            d.doc_id: strip_front_matter_fields(
+                (content_root / d.source_path).read_text(encoding="utf-8")
+            )
+            for d in base_docs
         }
         self._publish_lock = asyncio.Lock()
         # The dataset's brand/ folder holds the approved assets (it supplies no photos).

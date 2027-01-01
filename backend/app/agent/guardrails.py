@@ -3,8 +3,10 @@
 - Prompt-injection and system-prompt extraction attempts get a scripted refusal and
   never reach the model.
 - Card numbers (Luhn-checked, 13-19 digits), email addresses and phone numbers are
-  masked before text goes to the model. A typed card number also gets a reply saying
-  card details belong only in the secure booking form.
+  masked before text goes to the model. A typed card number, security code or labelled
+  expiry date also gets a reply saying card details belong only in the secure booking
+  form. Card details are masked as the message arrives (``mask_card_details``), before
+  the conversation is saved, so they are never stored.
 
 These are patterns, not understanding: the router prompt, the closed tour list and the
 output guard remain the main defences. The aim here is to answer the obvious cases
@@ -67,6 +69,22 @@ _INJECTION = re.compile(
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _DIGIT_RUN = re.compile(r"(?<![\w/.:-])\+?\d(?:[ ().-]?\d){6,22}(?![\w/:-]|\.\d)")
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Card details other than the number are only recognised next to their label, so a
+# party size, a date or a price on its own is never taken for one.
+_SECURITY_CODE = re.compile(
+    r"\b(cvv2?|cvc2?|csc|security\s+code)(\W{0,3}(?:(?:is|number|no\.?)\W{1,3})?)\d{3,4}\b",
+    re.IGNORECASE,
+)
+_EXPIRY = re.compile(
+    r"\b(exp(?:iry|iration|ires?)?(?:\s+date)?|valid\s+(?:thru|through|until))"
+    r"(\W{0,3}(?:(?:is|on|in)\W{1,3})?)"
+    r"(?:0?[1-9]|1[0-2])\s*[/-]\s*(?:\d{4}|\d{2})\b",
+    re.IGNORECASE,
+)
+CARD_PLACEHOLDER = "[card number]"
+SECURITY_CODE_PLACEHOLDER = "[security code]"
+EXPIRY_PLACEHOLDER = "[expiry]"
+_CARD_PLACEHOLDERS = (CARD_PLACEHOLDER, SECURITY_CODE_PLACEHOLDER, EXPIRY_PLACEHOLDER)
 
 
 @dataclass(frozen=True)
@@ -91,29 +109,54 @@ def looks_like_injection(text: str) -> bool:
     return _INJECTION.search(unicodedata.normalize("NFKC", text)) is not None
 
 
+def _is_card(raw: str) -> bool:
+    if _ISO_DATE.match(raw.strip()):
+        return False
+    only = re.sub(r"\D", "", raw)
+    return 13 <= len(only) <= 19 and luhn_valid(only)
+
+
+def mask_card_details(text: str) -> tuple[str, bool]:
+    """Replace card numbers, labelled security codes and labelled expiry dates.
+
+    Returns the masked text and whether anything was replaced. This runs on each
+    traveller message before the graph sees it, so the stored conversation never holds
+    card details; ``check_input`` then recognises the placeholders.
+    """
+
+    def card(m: re.Match[str]) -> str:
+        return CARD_PLACEHOLDER if _is_card(m.group(0)) else m.group(0)
+
+    masked = _DIGIT_RUN.sub(card, text)
+    masked = _SECURITY_CODE.sub(rf"\1\2{SECURITY_CODE_PLACEHOLDER}", masked)
+    masked = _EXPIRY.sub(rf"\1\2{EXPIRY_PLACEHOLDER}", masked)
+    return masked, masked != text
+
+
 def check_input(text: str) -> InputCheck:
     """Mask personal details and flag injection attempts in one traveller message."""
-    found = {"card": False, "contact": False}
+    masked, card_found = mask_card_details(text)
+    # A message masked on arrival carries the placeholders instead of the digits.
+    card_found = card_found or any(p in text for p in _CARD_PLACEHOLDERS)
+    contact = False
 
-    def digits(m: re.Match[str]) -> str:
+    def phone(m: re.Match[str]) -> str:
+        nonlocal contact
         raw = m.group(0)
         if _ISO_DATE.match(raw.strip()):
             return raw
         only = re.sub(r"\D", "", raw)
-        if 13 <= len(only) <= 19 and luhn_valid(only):
-            found["card"] = True
-            return "[card number]"
         if 9 <= len(only) <= 15:
-            found["contact"] = True
+            contact = True
             return "[phone]"
         return raw
 
-    masked = _EMAIL.sub("[email]", text)
-    found["contact"] = masked != text
-    masked = _DIGIT_RUN.sub(digits, masked)
+    emailed = _EMAIL.sub("[email]", masked)
+    contact = emailed != masked
+    masked = _DIGIT_RUN.sub(phone, emailed)
     return InputCheck(
         masked=masked,
         injection=looks_like_injection(text),
-        card=found["card"],
-        contact=found["contact"],
+        card=card_found,
+        contact=contact,
     )

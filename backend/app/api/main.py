@@ -117,6 +117,7 @@ def build_deps(
     llm: Any | None = None,
     store: QuoteStore | None = None,
     visitors: VisitorStore | None = None,
+    bookings: CheckoutRepo | None = None,
 ) -> GraphDeps:
     rate_book, pricing_settings = load_pricing(settings)
     return GraphDeps(
@@ -128,6 +129,7 @@ def build_deps(
         pricing_settings=pricing_settings,
         visitors=visitors or InMemoryVisitorStore(),
         jev=build_jev(settings),
+        bookings=bookings,
     )
 
 
@@ -188,13 +190,15 @@ def create_app(
     if visitors is None:
         visitors = PgVisitorStore(pool) if pool is not None else InMemoryVisitorStore()
     configure_visitors(visitors)
-    deps = build_deps(settings, catalogue, llm=llm, store=store, visitors=visitors)
-    for conflict in catalogue.duration_conflicts(deps.rate_book).values():
-        logger.warning("content/rates conflict: %s", conflict.staff_message)
-    graph = build_graph(deps, checkpointer=checkpointer)
     checkout_repo: CheckoutRepo = (
         PgCheckoutRepo(pool) if pool is not None else InMemoryCheckoutRepo()
     )
+    deps = build_deps(
+        settings, catalogue, llm=llm, store=store, visitors=visitors, bookings=checkout_repo
+    )
+    for conflict in catalogue.duration_conflicts(deps.rate_book).values():
+        logger.warning("content/rates conflict: %s", conflict.staff_message)
+    graph = build_graph(deps, checkpointer=checkpointer)
     studio = StudioService(
         catalogue=catalogue,
         content_root=settings.content_root,

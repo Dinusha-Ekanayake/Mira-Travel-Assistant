@@ -201,3 +201,28 @@ def test_login_is_rate_limited(client: TestClient) -> None:
 def test_forged_staff_cookie_is_rejected(client: TestClient) -> None:
     client.cookies.set("mira_staff", "eyJzdWIiOiJhcHByb3ZlciJ9.forged")
     assert client.get("/staff/me", headers={"X-Mira-Internal": TOKEN}).status_code == 401
+
+
+def test_book_on_a_confirmed_quote_shows_the_booking_not_a_second_form(
+    client: TestClient,
+) -> None:
+    visitor = _visitor()
+    thread = f"t-{uuid.uuid4().hex}"
+    quote_id = _cards(_run(client, thread, QUICK, visitor), "PriceBreakdown")[0]["quoteId"]
+    body = {
+        "quote_id": quote_id,
+        "method": "test-approve",
+        "idempotency_key": uuid.uuid4().hex,
+        "contact": {"name": "Test Traveller", "email": "traveller@example.org"},
+    }
+    booking_ref = client.post("/checkout", json=body, headers=_headers(visitor)).json()[
+        "booking_ref"
+    ]
+    action = "A2UI user action:" + json.dumps(
+        {"name": "book_quote", "surfaceId": "s", "context": {"quoteId": quote_id}}
+    )
+    events = _run(client, thread, action, visitor)
+    assert not _cards(events, "BookingForm")
+    said = "".join(e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT")
+    assert "already confirmed" in said
+    assert booking_ref in said

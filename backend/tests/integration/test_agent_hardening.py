@@ -552,3 +552,27 @@ def test_a_tour_without_a_length_conflict_is_not_flagged() -> None:
     wire = Wire(router={QUICK: QUICK_OUT})
     assert _quotes(Chat(wire).say(QUICK))
     assert not [e for e in wire.store.enquiries.values() if e.reason == "duration_conflict"]
+
+
+def test_a_typed_card_number_never_reaches_the_saved_conversation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from langgraph.checkpoint.memory import MemorySaver
+
+    import app.api.main as api_main
+
+    savers: list[MemorySaver] = []
+
+    class RecordingSaver(MemorySaver):
+        def __init__(self) -> None:
+            super().__init__()
+            savers.append(self)
+
+    monkeypatch.setattr(api_main, "MemorySaver", RecordingSaver)
+    wire = Wire()
+    events = Chat(wire).say("My card is 4111 1111 1111 1111 exp 12/29 cvv 123")
+    assert text(events) == CARD_NOTICE
+    saved = repr(savers[0].storage) + repr(savers[0].writes)
+    assert savers[0].storage  # the turn was saved
+    for secret in ("4111", "12/29", "cvv 123"):
+        assert secret not in saved

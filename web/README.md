@@ -38,7 +38,7 @@ Every setting is described in [docs/configuration.md](../docs/configuration.md).
 |---|---|
 | `npm run dev` | Development server on port 3100 |
 | `npm run build` | Production build (standalone output) |
-| `npm run start` | Serves a production build on port 3100 |
+| `npm run start` | Serves the production build on port 3100 with the standalone server, as the container does. Loads the root `.env` like `npm run dev` |
 | `npm run tokens` | Writes `src/styles/brand.generated.css` from the dataset's brand pack |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `next typegen`, then `tsc --noEmit` |
