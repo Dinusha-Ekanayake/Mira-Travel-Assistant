@@ -31,7 +31,7 @@ cd ../web
 npm run tokens                 # brand CSS from the dataset's brand pack (dev and build also run it)
 npm run lint
 npm run typecheck              # generates Next.js route types, then runs tsc
-npm test                       # 34 unit tests, including the catalogue contract
+npm test                       # 35 unit tests, including the catalogue contract
 npm run build
 ```
 
